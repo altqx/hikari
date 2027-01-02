@@ -198,6 +198,10 @@ hotkeys-19th-tag-button = Tombol tag ke-19
 
 hotkeys-20th-tag-button = Tombol tag ke-20
 
+hotkeys-tag-button-named = Tombol tag { $arg1 }: { $arg2 }
+
+hotkeys-tag-button-not-made = Tombol tag { $arg1 } (belum ditambahkan)
+
 hotkeys-copy-columns = Salin kolom
 
 hotkeys-duplicate-lines = Duplikat baris

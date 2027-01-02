@@ -97,6 +97,8 @@ A prefix at the start of the field switches what is searched. A space after the 
 
 The description is the command's menu path ("Video › Zoom", "Automation › Line tools"). A command that has no menu row shows its group from the hotkey list instead. A plugin command's `description` is the row's tooltip and accessible description. The menus' rows are made at idle after start without being placed in their menus, and the palette reads the paths from them, so its first open builds no menu ([#1528](https://github.com/altqx/hikari/issues/1528)).
 
+A tag button's command is named after the button, as in "Tag button 4: Soft edge (\blur2)", so typing the name or the tag finds it. Buttons the user hasn't added aren't listed.
+
 Menu-only entries that are lists of things (Open recent's files, the layout entries, the windows) aren't commands here; Quick Open and `view ` reach them.
 
 - **Recently used first.** With nothing typed after `>`, the ten most recently run commands come first, under **Recently used**, then every other command, A to Z, under **All commands**. While typing, a recently used command ranks above an equal match. The list is kept across sessions. **Clear command history**, a command with no key, empties it.

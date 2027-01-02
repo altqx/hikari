@@ -198,6 +198,10 @@ hotkeys-19th-tag-button = 19-я кнопка тега
 
 hotkeys-20th-tag-button = 20-я кнопка тега
 
+hotkeys-tag-button-named = Кнопка тега { $arg1 }: { $arg2 }
+
+hotkeys-tag-button-not-made = Кнопка тега { $arg1 } (ещё не добавлена)
+
 hotkeys-copy-columns = Копировать столбцы
 
 hotkeys-duplicate-lines = Дублировать строки

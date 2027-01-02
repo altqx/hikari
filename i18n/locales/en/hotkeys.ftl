@@ -198,6 +198,10 @@ hotkeys-19th-tag-button = 19th tag button
 
 hotkeys-20th-tag-button = 20th tag button
 
+hotkeys-tag-button-named = Tag button { $arg1 }: { $arg2 }
+
+hotkeys-tag-button-not-made = Tag button { $arg1 } (not added yet)
+
 hotkeys-copy-columns = Copy columns
 
 hotkeys-duplicate-lines = Duplicate lines

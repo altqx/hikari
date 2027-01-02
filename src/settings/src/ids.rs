@@ -212,6 +212,28 @@ pub const EDITOR_TAG_BUTTON17: &str = "editor.tagButton17";
 pub const EDITOR_TAG_BUTTON18: &str = "editor.tagButton18";
 pub const EDITOR_TAG_BUTTON19: &str = "editor.tagButton19";
 pub const EDITOR_TAG_BUTTON20: &str = "editor.tagButton20";
+pub const EDITOR_TAG_BUTTON_SLOTS: [&str; 20] = [
+    EDITOR_TAG_BUTTON1,
+    EDITOR_TAG_BUTTON2,
+    EDITOR_TAG_BUTTON3,
+    EDITOR_TAG_BUTTON4,
+    EDITOR_TAG_BUTTON5,
+    EDITOR_TAG_BUTTON6,
+    EDITOR_TAG_BUTTON7,
+    EDITOR_TAG_BUTTON8,
+    EDITOR_TAG_BUTTON9,
+    EDITOR_TAG_BUTTON10,
+    EDITOR_TAG_BUTTON11,
+    EDITOR_TAG_BUTTON12,
+    EDITOR_TAG_BUTTON13,
+    EDITOR_TAG_BUTTON14,
+    EDITOR_TAG_BUTTON15,
+    EDITOR_TAG_BUTTON16,
+    EDITOR_TAG_BUTTON17,
+    EDITOR_TAG_BUTTON18,
+    EDITOR_TAG_BUTTON19,
+    EDITOR_TAG_BUTTON20,
+];
 pub const SHORTCUTS_AUTOMATION_MACROS: &str = "shortcuts.automationMacros";
 pub const SHORTCUTS_HOTKEYS: &str = "shortcuts.hotkeys";
 pub const SHORTCUTS_AUDIO_HOTKEYS: &str = "shortcuts.audioHotkeys";

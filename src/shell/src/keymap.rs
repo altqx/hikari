@@ -5,20 +5,21 @@ use gpui::{
     App, Context, Entity, EventEmitter, Global, Keystroke, KeystrokeEvent, Modifiers, Subscription,
     Window,
 };
+use hikari_editor_core::TagButton;
 use hikari_hotkeys::{
-    AUDIO_COMMIT_ID, AUDIO_NEXT_ID, Hotkey, HotkeyAnswer, HotkeyConflict, HotkeyMap,
-    HotkeyNowResult, RegisteredMacroCommand, RegisteredPluginCommand, SavedScriptBinding,
-    ScriptShortcutRegistry, UnusableMacro, VIDEO_5_SECONDS_BACKWARD_ID, default_hotkey,
-    default_hotkeys, invalid_hotkey_key, map_hotkey_now, map_hotkey_now_conflict, same_chord,
-    split_accel_parts,
+    AUDIO_COMMIT_ID, AUDIO_NEXT_ID, EDITOR_TAG_BUTTON_1_ID, Hotkey, HotkeyAnswer, HotkeyConflict,
+    HotkeyMap, HotkeyNowResult, RegisteredMacroCommand, RegisteredPluginCommand,
+    SavedScriptBinding, ScriptShortcutRegistry, UnusableMacro, VIDEO_5_SECONDS_BACKWARD_ID,
+    default_hotkey, default_hotkeys, invalid_hotkey_key, map_hotkey_now, map_hotkey_now_conflict,
+    same_chord, split_accel_parts,
 };
 use hikari_i18n::{FluentArgs, I18n};
-use hikari_settings::{AutomationHotkey, HotkeyOverride, ids};
+use hikari_settings::{AutomationHotkey, HotkeyOverride, WindowId, ids};
 
 use crate::adapters::{SettingsChanged, SettingsEntity};
 use crate::app_log::{LogSeverity, notice};
 use crate::hotkey_capture::{HotkeyCaptureConflict, HotkeyCaptureHandle};
-use crate::seams_adapters::I18nHandle;
+use crate::seams_adapters::{I18nHandle, SettingsHandle, WorkspaceHandle};
 
 pub use hikari_hotkeys::{
     AUDIO_DEFAULTS, AUDIO_ORDER, CaptureRefusal, CustomShortcutKind, EDITOR_ORDER,
@@ -36,6 +37,53 @@ pub use hikari_hotkeys::{
 /// Returns the localized display label for a built-in hotkey action ID.
 pub fn hotkey_label(id: i32, i18n: &I18n) -> Option<Cow<'_, str>> {
     hotkey_ftl_id(id).map(|ftl_id| i18n.get(ftl_id))
+}
+
+/// Returns what lists of commands call `id`: a tag button's own name and tag where it is one, else
+/// its [`hotkey_label`].
+pub fn command_label(id: i32, i18n: &I18n, cx: &App) -> Option<String> {
+    let named = usize::try_from(id - EDITOR_TAG_BUTTON_1_ID)
+        .ok()
+        .filter(|index| *index < ids::EDITOR_TAG_BUTTON_SLOTS.len())
+        .and_then(|index| Some((index, cx.try_global::<SettingsHandle>()?)));
+    let Some((index, settings)) = named else {
+        return hotkey_label(id, i18n).map(Cow::into_owned);
+    };
+    let mut args = FluentArgs::new();
+    args.set("arg1", (index + 1).to_string());
+    let Some(button) = tag_button_in(settings.0.read(cx), index, cx) else {
+        return Some(i18n.format("hotkeys-tag-button-not-made", &args));
+    };
+    args.set("arg2", tag_button_title(button));
+    Some(i18n.format("hotkeys-tag-button-named", &args))
+}
+
+fn tag_button_title(button: TagButton) -> String {
+    if button.name.is_empty() || button.name == button.tag {
+        button.tag
+    } else if button.tag.is_empty() {
+        button.name
+    } else {
+        format!("{} ({})", button.name, button.tag)
+    }
+}
+
+fn tag_button_in(settings: &SettingsEntity, index: usize, cx: &App) -> Option<TagButton> {
+    let window = cx
+        .try_global::<WorkspaceHandle>()
+        .map_or(WindowId(0), |workspace| {
+            workspace.0.read(cx).active_window()
+        });
+    let count = settings.integer(ids::EDITOR_TAG_BUTTONS, window);
+    let slot = ids::EDITOR_TAG_BUTTON_SLOTS.get(index)?;
+    (i64::try_from(index).ok()? < count)
+        .then(|| TagButton::from_legacy(&settings.text(slot, window), index))
+}
+
+/// Returns whether the user has made the tag button at `index`, or `true` before settings load.
+pub fn has_tag_button(index: usize, cx: &App) -> bool {
+    cx.try_global::<SettingsHandle>()
+        .is_none_or(|settings| tag_button_in(settings.0.read(cx), index, cx).is_some())
 }
 
 /// Returns the Fluent message ID for a short window scope name (`Global`, `Subtitles`, `Editor`, `Video`, `Audio`, `Node graph`).
@@ -958,13 +1006,13 @@ impl KeymapEntity {
 
     /// The names of what `accel` runs besides the script command `except`, with the hotkey window
     /// of those that work only there.
-    pub fn holders_of(&self, accel: &str, except: &str, i18n: &I18n) -> Vec<String> {
+    pub fn holders_of(&self, accel: &str, except: &str, i18n: &I18n, cx: &App) -> Vec<String> {
         self.keymap
             .conflicts_for(accel)
             .into_iter()
             .filter(|(_, action)| action.strip_prefix(SCRIPT_ACTION) != Some(except))
             .map(|(window, action)| {
-                let name = self.holder_name(&action, i18n);
+                let name = self.holder_name(&action, i18n, cx);
                 if window == HotkeyWindow::Global {
                     return name;
                 }
@@ -974,15 +1022,15 @@ impl KeymapEntity {
     }
 
     /// The built-in command that takes `accel` everywhere, before any macro.
-    pub fn built_in_holder(&self, accel: &str, i18n: &I18n) -> Option<String> {
+    pub fn built_in_holder(&self, accel: &str, i18n: &I18n, cx: &App) -> Option<String> {
         let holders = self.keymap.conflicts_for(accel).into_iter();
         holders
             .filter(|(window, _)| *window == HotkeyWindow::Global)
             .find(|(_, action)| !action.starts_with(SCRIPT_ACTION))
-            .map(|(_, action)| self.holder_name(&action, i18n))
+            .map(|(_, action)| self.holder_name(&action, i18n, cx))
     }
 
-    fn holder_name(&self, action: &str, i18n: &I18n) -> String {
+    fn holder_name(&self, action: &str, i18n: &I18n, cx: &App) -> String {
         if let Some(id) = action.strip_prefix(SCRIPT_ACTION) {
             let saved = || {
                 self.saved_script_binding(id)
@@ -997,8 +1045,8 @@ impl KeymapEntity {
                 .to_owned();
         }
         let id = hotkey_id_of(action);
-        id.and_then(|id| hotkey_label(id, i18n))
-            .map_or_else(|| action.to_owned(), Cow::into_owned)
+        id.and_then(|id| command_label(id, i18n, cx))
+            .unwrap_or_else(|| action.to_owned())
     }
 
     /// Takes `accel` from the commands that have it: those that work everywhere if there are any,

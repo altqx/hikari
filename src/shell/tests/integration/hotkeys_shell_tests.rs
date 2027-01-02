@@ -14,12 +14,13 @@ use hikari_hotkeys::{
     VIDEO_PLAY_PAUSE_ID, hotkey_id_of,
 };
 use hikari_i18n::I18n;
-use hikari_settings::{AutomationHotkey, Defaults, HotkeyOverride};
+use hikari_settings::{AutomationHotkey, Defaults, HotkeyOverride, SettingValue, ids};
 use hikari_shell::{
     CommandRegistry, DialogHost, HotkeyCaptureHandle, HotkeyWindow, I18nEntity, I18nHandle, Keymap,
     KeymapChanged, KeymapEntity, KeymapHandle, LogPost, LogSeverity, SettingsEntity,
-    check_stored_shortcuts, ensure_theme_initialized, install_shell_globals, open_shortcut_gesture,
-    parse_accel, route_shell_keys, set_app_log_sink, text_field_owns_key,
+    SettingsHandle, check_stored_shortcuts, command_label, ensure_theme_initialized, hotkey_label,
+    install_shell_globals, open_shortcut_gesture, parse_accel, route_shell_keys, set_app_log_sink,
+    text_field_owns_key,
 };
 
 #[test]
@@ -442,4 +443,43 @@ fn shortcut_capture_takes_every_key_in_its_own_window(cx: &mut TestAppContext) {
     form.run_until_parked();
     assert!(closed(vcx));
     assert_eq!(previous_frame_keys(vcx).as_deref(), Some("Ctrl-Shift-F9"));
+}
+
+#[gpui::test]
+fn tag_button_commands_are_listed_by_the_name_and_tag_the_user_gave(cx: &mut TestAppContext) {
+    let i18n = I18n::bundled();
+    cx.update(|cx| {
+        let settings = cx.new(|_| SettingsEntity::in_memory(Defaults::default()));
+        settings.update(cx, |settings, cx| {
+            for (id, value) in [
+                (ids::EDITOR_TAG_BUTTONS, SettingValue::from(2_i64)),
+                (
+                    ids::EDITOR_TAG_BUTTON1,
+                    SettingValue::from("{\n\t\\blur2\n\t1\n\tSoft edge\n}"),
+                ),
+                (
+                    ids::EDITOR_TAG_BUTTON2,
+                    SettingValue::from("{\n\t\\fad(200,0)\n\t1\n\t\n\ttag-bold\n}"),
+                ),
+                (
+                    ids::EDITOR_TAG_BUTTON3,
+                    SettingValue::from("{\n\t\\be1\n\t1\n\tRemoved\n}"),
+                ),
+            ] {
+                settings.set(id, value, cx).expect("the setting is stored");
+            }
+        });
+        cx.set_global(SettingsHandle(settings));
+
+        let labels = [3100, 3101, 3102, 1000].map(|id| command_label(id, &i18n, cx));
+        assert_eq!(
+            labels.each_ref().map(Option::as_deref),
+            [
+                Some("Tag button 1: Soft edge (\\blur2)"),
+                Some("Tag button 2: \\fad(200,0)"),
+                Some("Tag button 3 (not added yet)"),
+                hotkey_label(1000, &i18n).as_deref(),
+            ]
+        );
+    });
 }

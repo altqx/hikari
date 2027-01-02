@@ -198,6 +198,10 @@ hotkeys-19th-tag-button = タグボタン 19
 
 hotkeys-20th-tag-button = タグボタン 20
 
+hotkeys-tag-button-named = タグボタン { $arg1 }: { $arg2 }
+
+hotkeys-tag-button-not-made = タグボタン { $arg1 }（未追加）
+
 hotkeys-copy-columns = 列をコピー
 
 hotkeys-duplicate-lines = 行を複製

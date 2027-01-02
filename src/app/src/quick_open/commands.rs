@@ -1,3 +1,4 @@
+use std::cmp::Ordering;
 use std::collections::BTreeMap;
 
 use gpui::App;
@@ -9,8 +10,8 @@ use hikari_panel_grid::context_menu::{GridMenuToggles, grid_row_menu};
 use hikari_panel_grid::{column_menu_items, grid_panel_menu};
 use hikari_plugins_ui::palette_commands;
 use hikari_shell::{
-    CommandAvailability, CommandRegistry, I18nHandle, KeymapHandle, MenuItem, default_menu_bar,
-    hotkey_label, hotkey_window_label, parse_mnemonic,
+    CommandAvailability, CommandRegistry, I18nHandle, KeymapHandle, MenuItem, command_label,
+    default_menu_bar, hotkey_window_label, parse_mnemonic,
 };
 use hikari_text_services::collate;
 use hikari_workspace::quick_pick::QuickPickItem;
@@ -76,7 +77,10 @@ fn command_items(cx: &App) -> Vec<QuickPickItem> {
         let Some(descriptor) = registry.descriptor(id) else {
             continue;
         };
-        let Some(label) = descriptor.legacy_id.and_then(|n| hotkey_label(n, i18n)) else {
+        let Some(label) = descriptor
+            .legacy_id
+            .and_then(|n| command_label(n, i18n, cx))
+        else {
             continue;
         };
         let reason = match registry.availability(id, cx) {
@@ -162,6 +166,17 @@ fn aimed_at(
     })
 }
 
+fn by_name(a: &QuickPickItem, b: &QuickPickItem) -> Ordering {
+    match (tag_button_number(&a.id), tag_button_number(&b.id)) {
+        (Some(a), Some(b)) => a.cmp(&b),
+        _ => collate(&a.label, &b.label),
+    }
+}
+
+fn tag_button_number(id: &str) -> Option<usize> {
+    id.strip_prefix("EDITBOX_TAG_BUTTON")?.parse().ok()
+}
+
 pub(super) fn commands(cx: &App) -> Listing {
     let recent = recent_commands(cx);
     let (macros, checking) = macro_items(cx);
@@ -170,7 +185,7 @@ pub(super) fn commands(cx: &App) -> Listing {
         .chain(aimed_at(plugin_items(cx), Target::PluginCommand))
         .partition(|(item, _)| recent.contains(&item.id));
     used.sort_by_key(|(item, _)| recent.iter().position(|id| *id == item.id));
-    rest.sort_by(|(a, _), (b, _)| collate(&a.label, &b.label));
+    rest.sort_by(|(a, _), (b, _)| by_name(a, b));
     let rest_group = if used.is_empty() {
         String::new()
     } else {

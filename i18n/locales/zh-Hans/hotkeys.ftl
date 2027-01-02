@@ -198,6 +198,10 @@ hotkeys-19th-tag-button = 第 19 个标签按钮
 
 hotkeys-20th-tag-button = 第 20 个标签按钮
 
+hotkeys-tag-button-named = 标签按钮 { $arg1 }：{ $arg2 }
+
+hotkeys-tag-button-not-made = 标签按钮 { $arg1 }（尚未添加）
+
 hotkeys-copy-columns = 复制列
 
 hotkeys-duplicate-lines = 复制行

@@ -198,6 +198,10 @@ hotkeys-19th-tag-button = Nút thẻ thứ 19
 
 hotkeys-20th-tag-button = Nút thẻ thứ 20
 
+hotkeys-tag-button-named = Nút thẻ { $arg1 }: { $arg2 }
+
+hotkeys-tag-button-not-made = Nút thẻ { $arg1 } (chưa thêm)
+
 hotkeys-copy-columns = Sao chép cột
 
 hotkeys-duplicate-lines = Nhân bản dòng

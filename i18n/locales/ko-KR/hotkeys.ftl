@@ -198,6 +198,10 @@ hotkeys-19th-tag-button = 태그 버튼 19
 
 hotkeys-20th-tag-button = 태그 버튼 20
 
+hotkeys-tag-button-named = 태그 버튼 { $arg1 }: { $arg2 }
+
+hotkeys-tag-button-not-made = 태그 버튼 { $arg1 }(아직 추가 안 됨)
+
 hotkeys-copy-columns = 열 복사
 
 hotkeys-duplicate-lines = 줄 복제

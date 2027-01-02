@@ -198,6 +198,10 @@ hotkeys-19th-tag-button = 19வது குறிச்சொல் பொத�
 
 hotkeys-20th-tag-button = 20வது குறிச்சொல் பொத்தான்
 
+hotkeys-tag-button-named = குறிச்சொல் பொத்தான் { $arg1 }: { $arg2 }
+
+hotkeys-tag-button-not-made = குறிச்சொல் பொத்தான் { $arg1 } (இன்னும் சேர்க்கப்படவில்லை)
+
 hotkeys-copy-columns = நெடுவரிசைகளை நகலெடு
 
 hotkeys-duplicate-lines = வரிகளை நகலாக்கு

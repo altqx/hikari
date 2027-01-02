@@ -45,6 +45,13 @@ pub struct SettingsChanged {
 }
 
 impl SettingsChanged {
+    pub fn touches_tag_buttons(&self) -> bool {
+        self.full_reload
+            || self.changed_ids.iter().any(|id| {
+                *id == ids::EDITOR_TAG_BUTTONS || ids::EDITOR_TAG_BUTTON_SLOTS.contains(id)
+            })
+    }
+
     pub fn is_only_about(&self, prefix: &str) -> bool {
         !self.full_reload
             && !self.changed_ids.is_empty()

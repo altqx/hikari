@@ -198,6 +198,10 @@ hotkeys-19th-tag-button = Przycisk tagu 19
 
 hotkeys-20th-tag-button = Przycisk tagu 20
 
+hotkeys-tag-button-named = Przycisk tagu { $arg1 }: { $arg2 }
+
+hotkeys-tag-button-not-made = Przycisk tagu { $arg1 } (jeszcze nie dodano)
+
 hotkeys-copy-columns = Kopiuj kolumny
 
 hotkeys-duplicate-lines = Duplikuj linijki

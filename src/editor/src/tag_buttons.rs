@@ -23,35 +23,6 @@ const PROBLEM_WIDTH: f32 = 264.0;
 const ICON_COLUMNS: usize = 7;
 const ANCHOR_GAP: f32 = 2.0;
 
-const TAG_BUTTON_KEYS: [&str; MAX_TAG_BUTTONS] = [
-    ids::EDITOR_TAG_BUTTON1,
-    ids::EDITOR_TAG_BUTTON2,
-    ids::EDITOR_TAG_BUTTON3,
-    ids::EDITOR_TAG_BUTTON4,
-    ids::EDITOR_TAG_BUTTON5,
-    ids::EDITOR_TAG_BUTTON6,
-    ids::EDITOR_TAG_BUTTON7,
-    ids::EDITOR_TAG_BUTTON8,
-    ids::EDITOR_TAG_BUTTON9,
-    ids::EDITOR_TAG_BUTTON10,
-    ids::EDITOR_TAG_BUTTON11,
-    ids::EDITOR_TAG_BUTTON12,
-    ids::EDITOR_TAG_BUTTON13,
-    ids::EDITOR_TAG_BUTTON14,
-    ids::EDITOR_TAG_BUTTON15,
-    ids::EDITOR_TAG_BUTTON16,
-    ids::EDITOR_TAG_BUTTON17,
-    ids::EDITOR_TAG_BUTTON18,
-    ids::EDITOR_TAG_BUTTON19,
-    ids::EDITOR_TAG_BUTTON20,
-];
-
-fn touches_tag_button_setting(changed_ids: &[&str]) -> bool {
-    changed_ids
-        .iter()
-        .any(|&id| id == ids::EDITOR_TAG_BUTTONS || TAG_BUTTON_KEYS.contains(&id))
-}
-
 fn clean_tag_button(button: TagButton) -> Result<TagButton, TagButtonProblem> {
     validate_tag_button(&button.tag, button.kind)?;
     let icon = if is_known_tag_button_icon(&button.icon) {
@@ -134,7 +105,7 @@ impl TagButtonsModel {
             .integer(ids::EDITOR_TAG_BUTTONS, window)
             .clamp(0, MAX_TAG_BUTTONS as i64) as usize;
         self.buttons.clear();
-        for (idx, key) in TAG_BUTTON_KEYS.iter().enumerate().take(count) {
+        for (idx, key) in ids::EDITOR_TAG_BUTTON_SLOTS.iter().enumerate().take(count) {
             self.buttons
                 .push(TagButton::from_legacy(&settings.text(key, window), idx));
         }
@@ -148,7 +119,10 @@ impl TagButtonsModel {
             SettingValue::from(self.buttons.len() as i64),
         ));
         for (idx, button) in self.buttons.iter().enumerate().take(MAX_TAG_BUTTONS) {
-            updates.push((TAG_BUTTON_KEYS[idx], SettingValue::from(button.to_legacy())));
+            updates.push((
+                ids::EDITOR_TAG_BUTTON_SLOTS[idx],
+                SettingValue::from(button.to_legacy()),
+            ));
         }
         settings
             .update(cx, |s, cx| s.apply_batch(updates, cx))
@@ -671,13 +645,7 @@ impl TagButtonSettingsList {
                 this.model
                     .load_from_settings(entity.read(cx), this.settings_window);
                 this.clamp_current_index();
-                let changed = if ev.full_reload {
-                    this.model.buttons() != prev.as_slice()
-                } else {
-                    touches_tag_button_setting(&ev.changed_ids)
-                        || this.model.buttons() != prev.as_slice()
-                };
-                if changed {
+                if ev.touches_tag_buttons() || this.model.buttons() != prev.as_slice() {
                     cx.notify();
                 }
             });

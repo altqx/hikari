@@ -198,6 +198,10 @@ hotkeys-19th-tag-button = 第 19 個標籤按鈕
 
 hotkeys-20th-tag-button = 第 20 個標籤按鈕
 
+hotkeys-tag-button-named = 標籤按鈕 { $arg1 }：{ $arg2 }
+
+hotkeys-tag-button-not-made = 標籤按鈕 { $arg1 }（尚未新增）
+
 hotkeys-copy-columns = 複製欄位
 
 hotkeys-duplicate-lines = 建立字幕列副本

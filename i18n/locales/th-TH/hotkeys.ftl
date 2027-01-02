@@ -198,6 +198,10 @@ hotkeys-19th-tag-button = ปุ่มแท็กที่ 19
 
 hotkeys-20th-tag-button = ปุ่มแท็กที่ 20
 
+hotkeys-tag-button-named = ปุ่มแท็ก { $arg1 }: { $arg2 }
+
+hotkeys-tag-button-not-made = ปุ่มแท็ก { $arg1 } (ยังไม่ได้เพิ่ม)
+
 hotkeys-copy-columns = คัดลอกคอลัมน์
 
 hotkeys-duplicate-lines = ทำสำเนาบรรทัด
