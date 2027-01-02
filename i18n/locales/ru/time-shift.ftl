@@ -58,6 +58,14 @@ time-shift-shift = Сдвинуть
 
 time-shift-apply = Применить
 
+time-shift-apply-to-line-s =
+    { $count ->
+        [one] Применить к { $count } строке
+        [few] Применить к { $count } строкам
+        [many] Применить к { $count } строкам
+       *[other] Применить к { $count } строки
+    }
+
 time-shift-shift-line-s =
     { $count ->
         [one] Сдвинуть { $count } строку

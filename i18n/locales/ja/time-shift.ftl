@@ -58,6 +58,8 @@ time-shift-shift = シフト
 
 time-shift-apply = 適用
 
+time-shift-apply-to-line-s = { $count } 行に適用
+
 time-shift-shift-line-s = { $count } 行をシフト
 
 time-shift-no-line-changes = 変更される行はありません

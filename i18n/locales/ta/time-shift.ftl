@@ -58,6 +58,12 @@ time-shift-shift = நகர்த்து
 
 time-shift-apply = பயன்படுத்து
 
+time-shift-apply-to-line-s =
+    { $count ->
+        [one] { $count } வரிக்குப் பயன்படுத்து
+       *[other] { $count } வரிகளுக்குப் பயன்படுத்து
+    }
+
 time-shift-shift-line-s =
     { $count ->
         [one] { $count } வரியை நகர்த்து

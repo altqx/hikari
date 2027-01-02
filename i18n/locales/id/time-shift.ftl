@@ -58,6 +58,8 @@ time-shift-shift = Geser
 
 time-shift-apply = Terapkan
 
+time-shift-apply-to-line-s = Terapkan ke { $count } baris
+
 time-shift-shift-line-s = Geser { $count } baris
 
 time-shift-no-line-changes = Tidak ada baris yang berubah

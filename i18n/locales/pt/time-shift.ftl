@@ -58,6 +58,12 @@ time-shift-shift = Deslocar
 
 time-shift-apply = Aplicar
 
+time-shift-apply-to-line-s =
+    { $count ->
+        [one] Aplicar a { $count } linha
+       *[other] Aplicar a { $count } linhas
+    }
+
 time-shift-shift-line-s =
     { $count ->
         [0] Deslocar 0 linhas

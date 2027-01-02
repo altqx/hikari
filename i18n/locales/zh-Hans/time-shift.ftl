@@ -58,6 +58,8 @@ time-shift-shift = 平移
 
 time-shift-apply = 应用
 
+time-shift-apply-to-line-s = 应用于 { $count } 行
+
 time-shift-shift-line-s = 平移 { $count } 行
 
 time-shift-no-line-changes = 无行变动

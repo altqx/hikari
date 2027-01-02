@@ -58,6 +58,13 @@ time-shift-shift = Przesuń
 
 time-shift-apply = Zastosuj
 
+time-shift-apply-to-line-s =
+    { $count ->
+        [one] Zastosuj do { $count } linijki
+        [few] Zastosuj do { $count } linijek
+       *[other] Zastosuj do { $count } linijek
+    }
+
 time-shift-shift-line-s =
     { $count ->
         [one] Przesuń { $count } linijkę

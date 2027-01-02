@@ -58,6 +58,12 @@ time-shift-shift = Shift
 
 time-shift-apply = Apply
 
+time-shift-apply-to-line-s =
+    { $count ->
+        [one] Apply to { $count } line
+       *[other] Apply to { $count } lines
+    }
+
 time-shift-shift-line-s =
     { $count ->
         [one] Shift { $count } line

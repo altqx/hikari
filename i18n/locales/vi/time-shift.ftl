@@ -58,6 +58,8 @@ time-shift-shift = Dịch chuyển
 
 time-shift-apply = Áp dụng
 
+time-shift-apply-to-line-s = Áp dụng cho { $count } dòng
+
 time-shift-shift-line-s = Dịch chuyển { $count } dòng
 
 time-shift-no-line-changes = Không có dòng nào thay đổi

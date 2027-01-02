@@ -58,6 +58,8 @@ time-shift-shift = เลื่อน
 
 time-shift-apply = นำไปใช้
 
+time-shift-apply-to-line-s = นำไปใช้กับ { $count } บรรทัด
+
 time-shift-shift-line-s = เลื่อน { $count } บรรทัด
 
 time-shift-no-line-changes = ไม่มีบรรทัดที่เปลี่ยน

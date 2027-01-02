@@ -58,6 +58,8 @@ time-shift-shift = 이동
 
 time-shift-apply = 적용
 
+time-shift-apply-to-line-s = { $count }줄에 적용
+
 time-shift-shift-line-s = { $count }줄 이동
 
 time-shift-no-line-changes = 바뀌는 줄 없음

@@ -34,7 +34,7 @@ The Timing dock's Shift / Post processor switch becomes two panels, **Shift time
 - Each panel previews the run on the right when it is wide (640 pixels for Shift times, 560 for the postprocessor) and below its choices when it is narrow. The preview follows every change of a value, the document, the selection, the video frame and the audio mark.
 - **The status** reads "Changes N lines", or for the postprocessor "Changes N of M lines · N lead-in · N lead-out · N gaps closed · N snapped". It says "No line changes" when nothing would move, and the refusal ("No styles selected for time shifting") when the run cannot start. Screen readers hear it announced.
 - **The rows** are the selected lines in the run, or the first lines that change when none are selected, up to eight, with "N more lines change." under them. Each row shows the line number, the old and new start and end, and the text (Shift times) or the rules that moved it ("lead-in · snapped end", or "no change"). Its accessible name reads all of that.
-- **Apply** names its effect: "Shift 214 lines", "Apply to 31 lines". It is disabled when nothing would change or the run is refused. The note beside it names the undo step: "One undo step: “Shift times”" or "“Timing postprocessor”".
+- **Apply** names its effect: "Shift 214 lines", "Apply to 31 lines". The postprocessor's Apply and its Ctrl+Enter belong to the rules and their list of changes; the Assistant page has neither. It is disabled when nothing would change or the run is refused. The note beside it names the undo step: "One undo step: “Shift times”" or "“Timing postprocessor”".
 - **Keys:** Ctrl+Enter applies from any field. Esc goes back to the Grid.
 
 ## Timing assistant
