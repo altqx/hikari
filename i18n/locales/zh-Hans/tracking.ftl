@@ -46,6 +46,24 @@ tracking-the-plane-is-saved-with = 透视平面会随每行一同保存，供透
 
 tracking-frames-3b0f5b9f = { $arg1 } · 第 { $arg2 }–{ $arg3 } 帧
 
+tracking-the-lines-changed = 读取后，这些行已更改。
+
+tracking-the-lines-are-gone = 这些行已不在文档中。
+
+tracking-the-video-changed = 读取这些行后，视频已更改。
+
+tracking-the-lines-are-in-another-tab = 这些行位于当前未显示的标签页中。
+
+tracking-read-the-lines-again = 重新读取这些行
+
+tracking-use-the-selected-lines = 使用所选行
+
+tracking-use-the-current-frame = 使用当前帧
+
+tracking-the-video-is-on-no-frame = 视频当前帧不在这些行的范围内。
+
+tracking-applied-to-line-s = 已应用到 { $count } 行。
+
 tracking-apply = 应用
 
 tracking-cancel = 取消

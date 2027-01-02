@@ -64,6 +64,30 @@ tracking-the-plane-is-saved-with = Плоскость сохраняется в�
 
 tracking-frames-3b0f5b9f = { $arg1 } · кадры { $arg2 }–{ $arg3 }
 
+tracking-the-lines-changed = Эти строки изменились после чтения.
+
+tracking-the-lines-are-gone = Этих строк больше нет в документе.
+
+tracking-the-video-changed = Видео изменилось после чтения этих строк.
+
+tracking-the-lines-are-in-another-tab = Эти строки находятся на вкладке, которая сейчас не показана.
+
+tracking-read-the-lines-again = Прочитать строки снова
+
+tracking-use-the-selected-lines = Использовать выбранные строки
+
+tracking-use-the-current-frame = Использовать текущий кадр
+
+tracking-the-video-is-on-no-frame = Видео стоит не на кадре этих строк.
+
+tracking-applied-to-line-s =
+    { $count ->
+        [one] Применено к { $count } строке.
+        [few] Применено к { $count } строкам.
+        [many] Применено к { $count } строкам.
+       *[other] Применено к { $count } строкам.
+    }
+
 tracking-apply = Применить
 
 tracking-cancel = Отмена

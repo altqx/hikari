@@ -283,9 +283,23 @@ AU14 ([#847](https://github.com/altqx/hikari/issues/847), owner gate Q287–Q295
 - **Slide**: every N frames ("Frames a step") the text moves on, from the path's start to where its end meets the path's end, or the other way with Reverse. Each step makes one Line per cluster timed to its frames, the first and last keeping the Line's start and end. The bar's Lines value counts them before Apply.
 - **Preview and commit** work as in Gradient. The new Lines show over the video and the original is hidden. Apply or Enter makes one "Text on path" step through `Gesture::stageReplacement`, whose `Replacement` copies can carry their own times. The original is commented and kept, and the new Lines follow it and are selected. Esc drops the preview and the path. Text longer than the path continues straight on, a notice over the video says so, and Past the end gives the pixels.
 
+## Windows beside the document
+
+Track colour, Find fade, Apply motion data, Extend tracked lines, Apply Power-Pin data, Align to video, Blur and glow layers and Interpolate across lines don't block the document ([ADR 0042](adr/0042-the-document-stays-in-reach.md)). You can seek, play, zoom, edit and select lines while one is open. They share one guard, `ReadLines` (`src/visual-overlay/src/read_lines.rs`).
+
+- **Whose lines.** The first six keep the lines they opened with, whatever is selected later. Find fade and Align to video keep the active Line. Blur and glow layers and Interpolate work on the current selection.
+- **Use the selected lines**, in the footer, moves the window to the current selection and keeps its choices. Opening the command again for other lines does the same when nothing was changed in the window; otherwise the window comes forward as it is.
+- **Use the current frame**, beside the frame or the "Relative to frame" field, takes the frame the video shows. Extend tracked lines has no frame to choose.
+- **Before Apply**, text still being typed is committed and the lines are checked. New text or tags are read at once. If a line's times, comment state or visibility changed, or some of the lines were deleted, or another video is open, a bar says so and offers **Read the lines again**. If all the lines are gone, choose others with **Use the selected lines**.
+- **Another tab.** The window stays, its video preview goes, and Apply waits until the tab is back; the preview then returns. An Align to video search that is running finishes and writes to its own Line.
+- **Closing.** When the document closes, the window closes and its reading or search stops. No preview stays on the video.
+- **Apply** is one undo step. A notice says how many lines it was applied to and offers Undo. The selection stays yours, unless the tool made new lines, which are then selected.
+
+Track colour and Find fade each have one window for the whole program; the others have one for each HikariSub window.
+
 ## Blur and glow layers (AU18)
 
-AU18 ([#852](https://github.com/altqx/hikari/issues/852), owner gate Q240 on 2026-11-11) builds natively what ua.BlurAndGlow, lyger.BorderSplit and NecrosCopy's 3D shadow build: layered copies of each selected Dialogue Line. None of the three is bundled, so there is no byte-identical target. The window is `BlurAndGlowLayersDialog.qml`, which is modeless. It opens from Subtitles > "Blur and glow layers…" (5264), the Grid row menu and the Line editor's text menu. 5265 builds again with the values last built with, which are kept in `typesetting.layerOptions`.
+AU18 ([#852](https://github.com/altqx/hikari/issues/852), owner gate Q240 on 2026-11-11) builds natively what ua.BlurAndGlow, lyger.BorderSplit and NecrosCopy's 3D shadow build: layered copies of each selected Dialogue Line. None of the three is bundled, so there is no byte-identical target. The window is `BlurAndGlowLayersDialog.qml`, which is modeless. It opens from Subtitles > "Blur and glow layers…" (5264), the Grid row menu and the Line editor's text menu. 5265 builds again with the values last built with and offers Undo in a notice; the values are kept in `typesetting.layerOptions`.
 
 - `layer_builders.h`: `buildLayers` gives one Line's stack. `planLayers` covers the whole selection: the new layers, the skipped Lines, the Lines a stack will cover and the limits. `applyLayerPlan` writes it, and `buildLayerStacks` is the one "Blur and glow layers" step. Tags are read and written with `override_blocks.h`, frame_bake's parser.
 - **Order**, bottom to top: glows in list order, shadow copies farthest first, the second border, the border, then the source. A stack of k Lines takes layers L … L+k−1 and the source moves to L+k. The source keeps its LineId, so its extradata and QC notes stay with it. The built Lines go in just above it in the Grid and carry no extradata. Other Lines' layers never change.

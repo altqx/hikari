@@ -46,6 +46,24 @@ tracking-the-plane-is-saved-with = 每個字幕列都會儲存該平面，供「
 
 tracking-frames-3b0f5b9f = { $arg1 } · 影格 { $arg2 }–{ $arg3 }
 
+tracking-the-lines-changed = 讀取後，這些字幕列已變更。
+
+tracking-the-lines-are-gone = 這些字幕列已不在文件中。
+
+tracking-the-video-changed = 讀取這些字幕列後，影片已變更。
+
+tracking-the-lines-are-in-another-tab = 這些字幕列位於目前未顯示的分頁中。
+
+tracking-read-the-lines-again = 重新讀取字幕列
+
+tracking-use-the-selected-lines = 使用選取的字幕列
+
+tracking-use-the-current-frame = 使用目前影格
+
+tracking-the-video-is-on-no-frame = 影片目前的影格不在這些字幕列的範圍內。
+
+tracking-applied-to-line-s = 已套用至 { $count } 列。
+
 tracking-apply = 套用
 
 tracking-cancel = 取消

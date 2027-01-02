@@ -46,6 +46,24 @@ tracking-the-plane-is-saved-with = 원근 도구와 Derive Perspective Track에�
 
 tracking-frames-3b0f5b9f = { $arg1 } · 프레임 { $arg2 }–{ $arg3 }
 
+tracking-the-lines-changed = 줄을 읽은 뒤 줄이 변경되었습니다.
+
+tracking-the-lines-are-gone = 이 줄은 더 이상 문서에 없습니다.
+
+tracking-the-video-changed = 줄을 읽은 뒤 영상이 변경되었습니다.
+
+tracking-the-lines-are-in-another-tab = 이 줄은 표시되지 않은 탭에 있습니다.
+
+tracking-read-the-lines-again = 줄 다시 읽기
+
+tracking-use-the-selected-lines = 선택한 줄 사용
+
+tracking-use-the-current-frame = 현재 프레임 사용
+
+tracking-the-video-is-on-no-frame = 영상이 이 줄의 프레임에 있지 않습니다.
+
+tracking-applied-to-line-s = { $count }줄에 적용했습니다.
+
 tracking-apply = 적용
 
 tracking-cancel = 취소

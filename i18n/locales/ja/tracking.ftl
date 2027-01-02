@@ -46,6 +46,24 @@ tracking-the-plane-is-saved-with = 平面はパースペクティブツールお
 
 tracking-frames-3b0f5b9f = { $arg1 } · フレーム { $arg2 }–{ $arg3 }
 
+tracking-the-lines-changed = 読み取ったあとにこれらの行が変更されました。
+
+tracking-the-lines-are-gone = これらの行はドキュメントにもうありません。
+
+tracking-the-video-changed = 行を読み取ったあとに動画が変更されました。
+
+tracking-the-lines-are-in-another-tab = これらの行は表示されていないタブにあります。
+
+tracking-read-the-lines-again = 行を再度読み取る
+
+tracking-use-the-selected-lines = 選択した行を使用
+
+tracking-use-the-current-frame = 現在のフレームを使用
+
+tracking-the-video-is-on-no-frame = 動画の位置がこれらの行のフレームにありません。
+
+tracking-applied-to-line-s = { $count } 行に適用しました。
+
 tracking-apply = 適用
 
 tracking-cancel = キャンセル

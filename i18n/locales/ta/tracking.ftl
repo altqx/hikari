@@ -58,6 +58,28 @@ tracking-the-plane-is-saved-with = பார்வைக்கோணக் க�
 
 tracking-frames-3b0f5b9f = { $arg1 } · சட்டகங்கள் { $arg2 }–{ $arg3 }
 
+tracking-the-lines-changed = இந்த வரிகளைப் படித்த பிறகு அவை மாறின.
+
+tracking-the-lines-are-gone = இந்த வரிகள் இப்போது ஆவணத்தில் இல்லை.
+
+tracking-the-video-changed = இந்த வரிகளைப் படித்த பிறகு வீடியோ மாறியது.
+
+tracking-the-lines-are-in-another-tab = இந்த வரிகள் தற்போது காட்டப்படாத தாவலில் உள்ளன.
+
+tracking-read-the-lines-again = வரிகளை மீண்டும் படி
+
+tracking-use-the-selected-lines = தேர்ந்தெடுத்த வரிகளைப் பயன்படுத்து
+
+tracking-use-the-current-frame = தற்போதைய சட்டகத்தைப் பயன்படுத்து
+
+tracking-the-video-is-on-no-frame = வீடியோ இந்த வரிகளின் சட்டகத்தில் இல்லை.
+
+tracking-applied-to-line-s =
+    { $count ->
+        [one] { $count } வரியில் பயன்படுத்தப்பட்டது.
+       *[other] { $count } வரிகளில் பயன்படுத்தப்பட்டது.
+    }
+
 tracking-apply = பயன்படுத்து
 
 tracking-cancel = ரத்துசெய்
