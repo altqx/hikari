@@ -328,9 +328,9 @@ video-event-s-bitmap-s-mpx = { $arg1 } 个事件，{ $arg2 } 个位图，{ $arg3
 # Over the video: of the shown events, %1 use  lur or  e and %2 a drawing clip or iclip
 video-with-blur-with-a-vector = { $arg1 } 个带模糊，{ $arg2 } 个带矢量裁剪
 
-video-open-the-next-video-in = 打开此文件夹中的下一个视频？
+video-no-next-video = 此文件夹中没有下一个视频。
 
-video-open-the-previous-video-in = 打开此文件夹中的上一个视频？
+video-no-previous-video = 此文件夹中没有上一个视频。
 
 video-open = 打开
 

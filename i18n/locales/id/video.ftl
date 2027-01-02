@@ -308,9 +308,9 @@ video-event-s-bitmap-s-mpx = { $arg1 } entri, { $arg2 } bitmap, { $arg3 } Mpx
 
 video-with-blur-with-a-vector = { $arg1 } dengan buram, { $arg2 } dengan klip vektor
 
-video-open-the-next-video-in = Buka video berikutnya di folder ini?
+video-no-next-video = Tidak ada video berikutnya di folder ini.
 
-video-open-the-previous-video-in = Buka video sebelumnya di folder ini?
+video-no-previous-video = Tidak ada video sebelumnya di folder ini.
 
 video-open = Buka
 

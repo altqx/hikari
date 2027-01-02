@@ -308,9 +308,9 @@ video-event-s-bitmap-s-mpx = { $arg1 } sự kiện, { $arg2 } bitmap, { $arg3 } 
 
 video-with-blur-with-a-vector = { $arg1 } có làm mờ, { $arg2 } có cắt vectơ
 
-video-open-the-next-video-in = Mở video tiếp theo trong thư mục này?
+video-no-next-video = Không có video tiếp theo trong thư mục này.
 
-video-open-the-previous-video-in = Mở video trước đó trong thư mục này?
+video-no-previous-video = Không có video trước trong thư mục này.
 
 video-open = Mở
 

@@ -314,9 +314,9 @@ video-event-s-bitmap-s-mpx = Событий: { $arg1 }, растров: { $arg2 
 
 video-with-blur-with-a-vector = С размытием: { $arg1 }, с векторной обрезкой: { $arg2 }
 
-video-open-the-next-video-in = Открыть следующее видео в этой папке?
+video-no-next-video = В этой папке нет следующего видео.
 
-video-open-the-previous-video-in = Открыть предыдущее видео в этой папке?
+video-no-previous-video = В этой папке нет предыдущего видео.
 
 video-open = Открыть
 

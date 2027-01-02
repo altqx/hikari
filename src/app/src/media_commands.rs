@@ -71,12 +71,8 @@ pub fn register_media_commands(cx: &mut App) {
         ("GLOBAL_OPEN_VIDEO", open_video_command),
         ("GLOBAL_RELOAD_VIDEO", reload_video_command),
         ("VIDEO_DELETE_FILE", unload_video_command),
-        ("VIDEO_NEXT_FILE", |_, window, cx| {
-            next_file::ask_to_walk(true, window, cx)
-        }),
-        ("VIDEO_PREVIOUS_FILE", |_, window, cx| {
-            next_file::ask_to_walk(false, window, cx)
-        }),
+        ("VIDEO_NEXT_FILE", |_, _, cx| next_file::walk(true, cx)),
+        ("VIDEO_PREVIOUS_FILE", |_, _, cx| next_file::walk(false, cx)),
         ("GLOBAL_OPEN_AUDIO", open_audio_command),
         ("GLOBAL_AUDIO_FROM_VIDEO", audio_from_video_command),
         ("GLOBAL_RELOAD_AUDIO", reload_audio_command),

@@ -332,9 +332,9 @@ video-event-s-bitmap-s-mpx = { $arg1 } event(s), { $arg2 } bitmap(s), { $arg3 } 
 # Over the video: of the shown events, %1 use lur or e and %2 a drawing clip or iclip
 video-with-blur-with-a-vector = { $arg1 } with blur, { $arg2 } with a vector clip
 
-video-open-the-next-video-in = Open the next video in this folder?
+video-no-next-video = No next video in this folder.
 
-video-open-the-previous-video-in = Open the previous video in this folder?
+video-no-previous-video = No previous video in this folder.
 
 video-open = Open
 

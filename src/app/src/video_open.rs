@@ -21,7 +21,6 @@ use crate::audio_track_menu::set_video_tracks;
 use crate::audio_wiring::main_dock;
 use crate::lifecycle::telemetry;
 use crate::media_association::withdraw_offer;
-use crate::media_commands::next_file::withdraw_walk_question;
 use crate::media_commands::{
     close_timecodes, open_audio_with_track, post_notice, translate, translate_args,
 };
@@ -503,7 +502,6 @@ pub fn close_shown_video(cx: &mut App) {
             view.stop_playback(cx);
         });
     }
-    withdraw_walk_question(cx);
 }
 
 fn tell_not_opened(error: &VideoDecodeError, cx: &mut App) {

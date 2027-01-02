@@ -4,7 +4,7 @@ The transport row under the video, and the commands around it ([#1206](https://g
 
 The owner chose the row from a board on 2026-11-17 ("yes to all lgtm", Q611–Q617 on tracking [#1209](https://github.com/altqx/hikari/issues/1209)). The rows the Aegisub parity audit added to #1206 (Q585) are part of it. Earlier decisions also apply:
 
-- Previous/next file leave the row (Q569). They stay in the Video menu, the video's context menu and on `,` and `.` (`VIDEO_PREVIOUS_FILE`, `VIDEO_NEXT_FILE`).
+- Previous/next file leave the row (Q569). They stay in the Video menu, the video's context menu and on `,` and `.` (`VIDEO_PREVIOUS_FILE`, `VIDEO_NEXT_FILE`). They open the file at once, and a toast names it once it shows. With no other video that way, the toast says so and the video starts again.
 - Nothing is added that the owner didn't pick (Q570).
 
 The row, its commands and full screen's copy of it are built in `VideoTimeField.qml`, `VideoZoomReadout.qml` and the Video panel in `Main.qml`. Previous and next file have rows in the Video menu and the video's context menu.

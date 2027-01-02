@@ -332,9 +332,9 @@ video-event-s-bitmap-s-mpx = { $arg1 } நிகழ்வு(கள்), { $arg2
 # Over the video: of the shown events, %1 use  lur or  e and %2 a drawing clip or iclip
 video-with-blur-with-a-vector = { $arg1 } மங்கலுடன், { $arg2 } திசையன் கிளிப்புடன்
 
-video-open-the-next-video-in = இந்தக் கோப்புறையில் உள்ள அடுத்த வீடியோவைத் திறக்கவா?
+video-no-next-video = இந்தக் கோப்புறையில் அடுத்த வீடியோ இல்லை.
 
-video-open-the-previous-video-in = இந்தக் கோப்புறையில் உள்ள முந்தைய வீடியோவைத் திறக்கவா?
+video-no-previous-video = இந்தக் கோப்புறையில் முந்தைய வீடியோ இல்லை.
 
 video-open = திற
 
