@@ -1219,3 +1219,4 @@ main-window-could-not-open-its-window =
     HikariSub couldn’t open its window.
 
     { $error }
+main-window-undo-from-notice = Undo

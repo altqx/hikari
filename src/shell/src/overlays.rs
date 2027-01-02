@@ -1571,6 +1571,7 @@ struct WindowNotices {
     folded: usize,
     drawn: bool,
     closed: Vec<FocusHandle>,
+    focused: Option<u64>,
     focus_outside: Option<WeakFocusHandle>,
 }
 
@@ -1912,18 +1913,32 @@ impl ToastHost {
         cx: &mut Context<Self>,
     ) {
         let holds_focus = |notice: &FocusHandle| notice.contains_focused(window, cx);
-        let is_in_a_notice = self
+        let focused = self
             .toasts_in(shown_in)
-            .any(|toast| holds_focus(&toast.focus));
+            .find(|toast| holds_focus(&toast.focus))
+            .map(|toast| toast.id);
         let notices = self.windows.entry(shown_in).or_default();
+        let was_focused = std::mem::replace(&mut notices.focused, focused);
         if notices.closed.drain(..).any(|notice| holds_focus(&notice)) {
             let outside = notices.focus_outside.as_ref().and_then(|f| f.upgrade());
             if let Some(outside) = outside.filter(|outside| outside.is_rendered(window)) {
                 window.focus(&outside, cx);
             }
-        } else if !is_in_a_notice {
+        } else if focused.is_none() {
             notices.focus_outside = window.focused(cx).map(|focus| focus.downgrade());
         }
+        if was_focused != focused {
+            let left = self.toasts.iter_mut().find(|t| Some(t.id) == was_focused);
+            if let Some(left) = left {
+                left.restart_fade(Instant::now());
+            }
+            self.schedule_prune(cx);
+        }
+    }
+
+    fn is_being_read(&self, toast: &ToastItem) -> bool {
+        let focused = self.windows.get(&toast.window).and_then(|w| w.focused);
+        self.hovered == Some(toast.id) || focused == Some(toast.id)
     }
 
     fn is_fade_held(&self, toast: &ToastItem, cx: &App) -> bool {
@@ -1942,7 +1957,7 @@ impl ToastHost {
         let next = self
             .toasts
             .iter()
-            .filter(|toast| self.hovered != Some(toast.id))
+            .filter(|toast| !self.is_being_read(toast))
             .filter_map(|toast| {
                 let left = toast.expires_at?.saturating_duration_since(Instant::now());
                 Some(if self.is_fade_held(toast, cx) {
@@ -2014,7 +2029,7 @@ impl ToastHost {
         let mut removed = 0;
         let mut idx = 0;
         while idx < self.toasts.len() {
-            if self.hovered != Some(self.toasts[idx].id)
+            if !self.is_being_read(&self.toasts[idx])
                 && self.toasts[idx].expires_at.is_some_and(|exp| now >= exp)
             {
                 self.close_at(idx, cx);

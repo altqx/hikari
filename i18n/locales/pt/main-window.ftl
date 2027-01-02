@@ -1228,3 +1228,4 @@ main-window-could-not-open-its-window =
     O HikariSub não conseguiu abrir a janela.
 
     { $error }
+main-window-undo-from-notice = Desfazer

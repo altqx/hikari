@@ -18,7 +18,6 @@ node-effects-node = 노드
 
 node-effects-source-lines = 원본 줄
 
-node-effects-undo = 실행 취소
 
 node-effects-select-the-lines-a-typesetting = 식자 그래프를 실행할 줄을 선택하십시오.
 

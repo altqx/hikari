@@ -1196,3 +1196,4 @@ main-window-could-not-open-its-window =
     HikariSub không thể mở cửa sổ.
 
     { $error }
+main-window-undo-from-notice = Hoàn tác

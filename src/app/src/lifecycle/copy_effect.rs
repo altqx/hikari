@@ -7,13 +7,14 @@ use hikari_hss_generate::{CopiedEffect, Inputs, PastedEffect, copy_effect, paste
 use hikari_hss_session::GeneratedEditError;
 use hikari_panel_grid::context_menu::{COPY_EFFECT as COPY, PASTE_EFFECT as PASTE};
 use hikari_shell::{
-    CommandAvailability, CommandRegistry, LogNoticeRequest, LogSeverity, show_status_message,
+    CommandAvailability, CommandRegistry, LogNoticeRequest, LogSeverity, post_undo_notice,
+    show_status_message,
 };
 use hikari_subtitle::LineId;
 use serde_json::json;
 
 use super::dialog_window::{tr, tr_args, tr_count};
-use super::generated_lines::{Open, change, editable, enabled_if, open_in, tell_with_undo};
+use super::generated_lines::{Open, change, editable, enabled_if, open_in};
 
 const COPIED_MESSAGE_TIME: Duration = Duration::from_secs(4);
 
@@ -76,7 +77,7 @@ fn tell(open: &Open, pasted: &PastedEffect, cx: &mut App) {
     }
     if pasted.lines > 0 {
         let title = counted("hss-effect-pasted", pasted.lines);
-        tell_with_undo(open, title, told.join(" ").into(), cx);
+        post_undo_notice(&open.session, title, told.join(" "), cx);
         return;
     }
     let text = if told.is_empty() {

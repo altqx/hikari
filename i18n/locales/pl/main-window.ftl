@@ -1245,3 +1245,4 @@ main-window-could-not-open-its-window =
     HikariSub nie mógł otworzyć swojego okna.
 
     { $error }
+main-window-undo-from-notice = Cofnij

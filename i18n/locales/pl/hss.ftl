@@ -479,7 +479,6 @@ hss-gallery-step = Zastosuj szablony karaoke
 
 hss-generated-remove = Usuń efekt
 
-hss-generated-undo = Cofnij
 
 hss-change-line = Zmień tylko tę linijkę
 

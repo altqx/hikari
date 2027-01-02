@@ -1236,3 +1236,4 @@ main-window-could-not-open-its-window =
     HikariSub தன் சாளரத்தைத் திறக்க முடியவில்லை.
 
     { $error }
+main-window-undo-from-notice = செயல்தவிர்

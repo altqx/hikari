@@ -1183,3 +1183,4 @@ main-window-could-not-open-its-window =
     HikariSub เปิดหน้าต่างไม่ได้
 
     { $error }
+main-window-undo-from-notice = เลิกทำ

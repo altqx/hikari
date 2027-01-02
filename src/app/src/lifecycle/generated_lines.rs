@@ -23,9 +23,8 @@ use hikari_shell::{
     BarCommand, CommandAvailability, CommandError, CommandRegistry, DocumentSessionEntity,
     GeneratedLinesChanged, GeneratedLinesReady, GeneratedLinesStore, InlineBarAction,
     InlineBarSeverity, InlineBarSpec, LogNoticeRequest, LogSeverity, PanelAction, PushButtonKind,
-    ToastButton, ToastHandle, ToastLevel, WorkspaceHandle, command_window, current_generated_lines,
-    escape_is_free, generated_lines, inline_bar_order, register_inline_bar_source, request_panel,
-    shell_window_of,
+    WorkspaceHandle, command_window, current_generated_lines, escape_is_free, generated_lines,
+    inline_bar_order, post_undo_notice, register_inline_bar_source, request_panel, shell_window_of,
 };
 use hikari_subtitle::LineId;
 use serde_json::{Value, json};
@@ -373,29 +372,7 @@ pub(super) fn counted(count: usize) -> i64 {
 
 pub(super) fn tell_baked(open: &Open, baked: &Baked, left: Option<SharedString>, cx: &mut App) {
     let title = tr_count(cx, "hss-baked-lines", counted(baked.line_count()), &[]);
-    tell_with_undo(open, title, left.unwrap_or_default(), cx);
-}
-
-pub(super) fn tell_with_undo(open: &Open, title: SharedString, text: SharedString, cx: &mut App) {
-    let toasts = cx.try_global::<ToastHandle>();
-    let Some(toasts) = toasts.map(|toasts| toasts.0.clone()) else {
-        return;
-    };
-    let step = open.session.read(cx).session().history_cursor();
-    let session = open.session.downgrade();
-    let undo = ToastButton::new(
-        "hss-generated-undo",
-        Some(Arc::new(move |cx: &mut App| {
-            let _ = session.update(cx, |session, cx| {
-                if session.session().history_cursor() == step {
-                    session.undo(cx);
-                }
-            });
-        })),
-    );
-    toasts.update(cx, |host, cx| {
-        host.push_notice_with_actions(ToastLevel::Success, title, text, vec![undo], cx);
-    });
+    post_undo_notice(&open.session, title, left.unwrap_or_default(), cx);
 }
 
 fn ask_to_update_rules(open: Open, cx: &mut App) {

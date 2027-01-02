@@ -388,7 +388,6 @@ hss-gallery-step = Áp dụng mẫu karaoke
 
 hss-generated-remove = Gỡ hiệu ứng
 
-hss-generated-undo = Hoàn tác
 
 hss-change-line = Chỉ sửa dòng này
 

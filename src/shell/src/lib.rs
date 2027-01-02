@@ -94,6 +94,7 @@ pub mod timing_keys;
 pub mod typed_document;
 pub mod typing_history;
 pub mod unapplied_work;
+pub mod undo_notice;
 pub mod user_interaction;
 pub mod video_cover;
 pub mod video_overlay;
@@ -367,6 +368,7 @@ pub use unapplied_work::{
     UnappliedWork, apply_unapplied_work, discard_unapplied_work, has_unapplied_work,
     register_unapplied_work,
 };
+pub use undo_notice::{post_undo_notice, undo_button};
 pub use user_interaction::{
     ManualInputHook, ManualInputObserver, ManualInputSurface, note_manual_user_input,
     register_manual_user_input_observer,

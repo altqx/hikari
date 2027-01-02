@@ -388,7 +388,6 @@ hss-gallery-step = 应用卡拉OK 模板
 
 hss-generated-remove = 移除特效
 
-hss-generated-undo = 撤销
 
 hss-change-line = 仅修改此行
 

@@ -399,7 +399,6 @@ hss-gallery-step = 노래방 템플릿 적용
 
 hss-generated-remove = 효과 제거
 
-hss-generated-undo = 실행 취소
 
 hss-change-line = 이 줄만 변경
 

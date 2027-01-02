@@ -463,7 +463,6 @@ hss-gallery-step = கரோக்கி வார்ப்புருக்க
 
 hss-generated-remove = விளைவை அகற்று
 
-hss-generated-undo = செயல்தவிர்
 
 hss-change-line = இந்த வரியை மட்டும் மாற்று
 

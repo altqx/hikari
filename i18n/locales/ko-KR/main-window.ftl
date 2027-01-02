@@ -1200,3 +1200,4 @@ main-window-could-not-open-its-window =
     HikariSub 창을 열지 못했습니다.
 
     { $error }
+main-window-undo-from-notice = 실행 취소

@@ -388,7 +388,6 @@ hss-gallery-step = カラオケテンプレートを適用
 
 hss-generated-remove = エフェクトを削除
 
-hss-generated-undo = 元に戻す
 
 hss-change-line = この行だけ変更
 

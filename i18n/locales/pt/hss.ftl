@@ -479,7 +479,6 @@ hss-gallery-step = Aplicar modelos de karaokê
 
 hss-generated-remove = Remover efeito
 
-hss-generated-undo = Desfazer
 
 hss-change-line = Alterar só esta linha
 

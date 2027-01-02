@@ -484,7 +484,6 @@ hss-gallery-step = Применить шаблоны караоке
 
 hss-generated-remove = Удалить эффект
 
-hss-generated-undo = Отменить
 
 hss-change-line = Изменить только эту строку
 

@@ -18,7 +18,6 @@ node-effects-node = โหนด
 
 node-effects-source-lines = บรรทัดต้นทาง
 
-node-effects-undo = เลิกทำ
 
 node-effects-select-the-lines-a-typesetting = เลือกบรรทัดที่จะใช้รันกราฟไทป์เซ็ต
 

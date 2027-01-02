@@ -447,7 +447,6 @@ hss-gallery-step = Apply karaoke templates
 
 hss-generated-remove = Remove effect
 
-hss-generated-undo = Undo
 
 hss-change-line = Change only this line
 

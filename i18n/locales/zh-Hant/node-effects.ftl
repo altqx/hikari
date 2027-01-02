@@ -18,7 +18,6 @@ node-effects-node = 節點
 
 node-effects-source-lines = 來源字幕列
 
-node-effects-undo = 復原
 
 node-effects-select-the-lines-a-typesetting = 選取要套用排版節點圖的字幕列。
 

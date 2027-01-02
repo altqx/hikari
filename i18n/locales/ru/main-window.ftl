@@ -1234,3 +1234,4 @@ main-window-could-not-open-its-window =
     HikariSub не смог открыть окно.
 
     { $error }
+main-window-undo-from-notice = Отменить

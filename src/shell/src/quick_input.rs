@@ -44,6 +44,8 @@ pub struct InputRequest {
     pub prompt: String,
     pub value: String,
     pub check: Option<InputCheck>,
+    /// The main window that asks; `None` is the active one.
+    pub window: Option<WindowId>,
 }
 
 /// Opens a searchable list in a main window, like qt-final's `pickFrom`.
@@ -59,7 +61,7 @@ pub fn pick_from(
     ask(Request::Pick(request), Box::new(done), cx);
 }
 
-/// Asks for a line of text in the active main window, like qt-final's `askFor`; `done` as in
+/// Asks for a line of text in a main window, like qt-final's `askFor`; `done` as in
 /// [`pick_from`].
 pub fn ask_for(
     request: InputRequest,
@@ -108,7 +110,7 @@ impl Request {
     fn window(&self) -> Option<WindowId> {
         match self {
             Self::Pick(request) => request.window,
-            Self::Input(_) => None,
+            Self::Input(request) => request.window,
         }
     }
 }

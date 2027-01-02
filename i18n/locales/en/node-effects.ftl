@@ -18,7 +18,6 @@ node-effects-node = Node
 
 node-effects-source-lines = Source lines
 
-node-effects-undo = Undo
 
 node-effects-select-the-lines-a-typesetting = Select the lines to run a typesetting graph on.
 

@@ -1183,3 +1183,4 @@ main-window-could-not-open-its-window =
     HikariSub 无法打开窗口。
 
     { $error }
+main-window-undo-from-notice = 撤销

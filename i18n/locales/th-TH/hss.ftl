@@ -399,7 +399,6 @@ hss-gallery-step = นำเทมเพลตคาราโอเกะไป�
 
 hss-generated-remove = นำเอฟเฟกต์ออก
 
-hss-generated-undo = เลิกทำ
 
 hss-change-line = แก้ไขเฉพาะบรรทัดนี้
 

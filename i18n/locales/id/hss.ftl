@@ -388,7 +388,6 @@ hss-gallery-step = Terapkan templat karaoke
 
 hss-generated-remove = Hapus efek
 
-hss-generated-undo = Urungkan
 
 hss-change-line = Ubah baris ini saja
 
