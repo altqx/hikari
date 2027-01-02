@@ -35,7 +35,6 @@ pub(crate) mod hss_video;
 mod line_groups;
 mod local_time;
 mod message_box;
-mod open_video_question;
 pub(crate) mod recent;
 mod report_issue;
 mod report_log;
@@ -69,8 +68,9 @@ pub(crate) use file_menu::{
     review_tabs_then, review_then,
 };
 use help_dialogs::{AboutDialog, CreditsDialog};
-pub(crate) use open_video_question::ask_open_both;
-pub(crate) use resolution_question::{Answer, Sizes, ask_resolution};
+pub(crate) use resolution_question::{
+    Answer, Sizes, ask_resolution, close_resolution_question, numbers,
+};
 pub(crate) use saving::{apply_script_info_on_save as before_save, save_active, tab_title};
 pub(crate) use session::main_window_bounds;
 pub(crate) use still_saving::offer_to_save_elsewhere;

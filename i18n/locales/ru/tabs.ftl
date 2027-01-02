@@ -62,13 +62,7 @@ tabs-you-are-asked-about-unsaved = При наличии несохранённ�
 
 tabs-cancel = Отмена
 
-tabs-open-video = Открыть видео
-
 tabs-open-with-the-video = Открыть «{ $arg1 }» вместе с видео?
-
-tabs-it-is-next-to-and = Найдено рядом с «{ $arg1 }» с совпадающим именем.
-
-tabs-open-both = Открыть оба
 
 tabs-video-only = Только видео
 

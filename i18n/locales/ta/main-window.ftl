@@ -437,6 +437,12 @@ main-window-their-aspect-ratios-differ-set = அவற்றின் தோற�
 
 main-window-this-is-usually-fine-if = இது பொதுவாகச் சிக்கலில்லை. வசன வரிகளை இன்னும் வடிவமைக்காமல் இந்த வீடியோவில் டைப்செட் செய்யத் திட்டமிட்டிருந்தால், வீடியோவுடன் பொருந்தும்படி தளவமைப்புத் தெளிவுத்திறனை அமைக்கவும்.
 
+main-window-the-ycbcr-matrix-is-now = YCbCr மேட்ரிக்ச் இப்போது { $arg1 }.
+
+main-window-the-colours-were-converted = வண்ணங்கள் மாற்றப்பட்டன; YCbCr மேட்ரிக்ச் இப்போது { $arg1 }.
+
+main-window-the-layout-resolution-is-now = தளவமைப்புத் தெளிவுத்திறன் இப்போது { $arg1 }.
+
 main-window-inserts-a-hard-space-at = வரி திருத்தியில் கர்சரில் நிலையான இடைவெளியை ({ $arg1 }) செருகுகிறது
 
 main-window-insert-hard-space = நிலையான இடைவெளியைச் செருகு

@@ -433,6 +433,12 @@ main-window-their-aspect-ratios-differ-set = 가로 세로 비율이 다릅니�
 
 main-window-this-is-usually-fine-if = 대개는 문제없습니다. 아직 자막 서식을 지정하지 않았고 이 영상에서 식자를 할 예정이라면 레이아웃 해상도를 영상에 맞추십시오.
 
+main-window-the-ycbcr-matrix-is-now = YCbCr 매트릭스가 이제 { $arg1 }입니다.
+
+main-window-the-colours-were-converted = 색상을 변환했으며 YCbCr 매트릭스가 이제 { $arg1 }입니다.
+
+main-window-the-layout-resolution-is-now = 레이아웃 해상도가 이제 { $arg1 }입니다.
+
 main-window-inserts-a-hard-space-at = 줄 편집기의 커서 위치에 고정 공백({ $arg1 })을 삽입합니다
 
 main-window-insert-hard-space = 고정 공백 삽입

@@ -74,6 +74,12 @@ conversion-also-set-the-layout-resolution = Также задать разреш
 
 conversion-don-t-ask-again = Больше не спрашивать
 
+conversion-more-options = Дополнительные параметры…
+
+conversion-the-subtitles-now-fit = Субтитры теперь соответствуют видео: { $arg1 } × { $arg2 }.
+
+conversion-the-script-resolution-is-now = Разрешение скрипта теперь { $arg1 } × { $arg2 }.
+
 conversion-text-keeps-its-proportions-positions = Текст сохраняет пропорции. Позиции подстраиваются под новый кадр.
 
 conversion-text-stretches-with-the-picture = Текст растягивается вместе с кадром.

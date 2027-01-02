@@ -61,13 +61,7 @@ tabs-you-are-asked-about-unsaved = Você será avisado para salvar qualquer alte
 
 tabs-cancel = Cancelar
 
-tabs-open-video = Abrir vídeo
-
 tabs-open-with-the-video = Abrir "{ $arg1 }" junto com o vídeo?
-
-tabs-it-is-next-to-and = Encontrado ao lado de { $arg1 } com nome correspondente.
-
-tabs-open-both = Abrir ambos
 
 tabs-video-only = Somente vídeo
 

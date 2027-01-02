@@ -416,6 +416,12 @@ main-window-their-aspect-ratios-differ-set = อัตราส่วนภา�
 
 main-window-this-is-usually-fine-if = โดยปกติไม่เป็นปัญหา หากยังไม่ได้จัดรูปแบบคำบรรยายและวางแผนจะไทป์เซ็ตบนวิดีโอนี้ ให้ตั้งความละเอียดเค้าโครงให้ตรงกับวิดีโอ
 
+main-window-the-ycbcr-matrix-is-now = เมทริกซ์ YCbCr เป็น { $arg1 } แล้ว
+
+main-window-the-colours-were-converted = แปลงสีแล้ว และเมทริกซ์ YCbCr เป็น { $arg1 } แล้ว
+
+main-window-the-layout-resolution-is-now = ความละเอียดเค้าโครงเป็น { $arg1 } แล้ว
+
 main-window-inserts-a-hard-space-at = แทรกช่องว่างไม่ตัดบรรทัด ({ $arg1 }) ที่เคอร์เซอร์ในตัวแก้ไขบรรทัด
 
 main-window-insert-hard-space = แทรกช่องว่างไม่ตัดบรรทัด

@@ -416,6 +416,12 @@ main-window-their-aspect-ratios-differ-set = 两者的宽高比不同。是否�
 
 main-window-this-is-usually-fine-if = 通常无需更改。若尚未排版且打算基于当前视频进行特效排版，请将布局分辨率调整为与视频一致。
 
+main-window-the-ycbcr-matrix-is-now = YCbCr 矩阵现为 { $arg1 }。
+
+main-window-the-colours-were-converted = 颜色已转换，YCbCr 矩阵现为 { $arg1 }。
+
+main-window-the-layout-resolution-is-now = 布局分辨率现为 { $arg1 }。
+
 main-window-inserts-a-hard-space-at = 在行编辑器光标处插入硬空格（{ $arg1 }）
 
 main-window-insert-hard-space = 插入硬空格

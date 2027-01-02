@@ -421,6 +421,12 @@ main-window-their-aspect-ratios-differ-set = As proporções são diferentes. De
 
 main-window-this-is-usually-fine-if = Normalmente não há problema. Se você ainda não formatou as legendas e pretende fazer typesetting neste vídeo, ajuste a resolução do layout para coincidir com a do vídeo.
 
+main-window-the-ycbcr-matrix-is-now = A matriz YCbCr agora é { $arg1 }.
+
+main-window-the-colours-were-converted = As cores foram convertidas e a matriz YCbCr agora é { $arg1 }.
+
+main-window-the-layout-resolution-is-now = A resolução do layout agora é { $arg1 }.
+
 main-window-inserts-a-hard-space-at = Insere um espaço rígido ({ $arg1 }) na posição do cursor no editor de linha
 
 main-window-insert-hard-space = Inserir espaço rígido

@@ -22,6 +22,7 @@ pub mod inline_bar_order {
     pub const ENCODING: u32 = 90;
     pub const HSS_FILE: u32 = 95;
     pub const UNRESOLVED_RESTORES: u32 = 100;
+    pub const VIDEO_QUESTION: u32 = 105;
     pub const HSS_OFFER: u32 = 110;
 }
 

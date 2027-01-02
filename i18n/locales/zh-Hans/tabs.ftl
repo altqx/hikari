@@ -56,13 +56,7 @@ tabs-you-are-asked-about-unsaved = 关闭前会提示保存未保存的更改。
 
 tabs-cancel = 取消
 
-tabs-open-video = 打开视频
-
 tabs-open-with-the-video = 与视频一同打开“{ $arg1 }”？
-
-tabs-it-is-next-to-and = 在 { $arg1 } 同目录下找到同名文件。
-
-tabs-open-both = 全部打开
 
 tabs-video-only = 仅打开视频
 

@@ -56,13 +56,7 @@ tabs-you-are-asked-about-unsaved = Anda akan diminta menyimpan perubahan yang be
 
 tabs-cancel = Batal
 
-tabs-open-video = Buka video
-
 tabs-open-with-the-video = Buka "{ $arg1 }" bersama video?
-
-tabs-it-is-next-to-and = Ditemukan di sebelah { $arg1 } dengan nama yang cocok.
-
-tabs-open-both = Buka keduanya
 
 tabs-video-only = Video saja
 

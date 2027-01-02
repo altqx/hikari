@@ -42,3 +42,26 @@ A dropdown with the raw names Script properties uses. The first row keeps the su
 ## Undo
 
 Resampling is one undo step, and a matrix change made in the window is part of it.
+
+## When a video opens
+
+Opening a video never blocks the editor. What it has to ask shows in one bar under the tabs, one question at a time, and nothing in the Document changes until a button is pressed (`src/app/src/video_questions.rs`). The most important question comes first:
+
+| Question | Main button | Other buttons |
+| --- | --- | --- |
+| A subtitle file with the video's name is next to it | Open subtitles | Video only |
+| The video's size differs from the script resolution | Resample | Keep as is, More options… |
+| The YCbCr matrix is missing or differs | Set to the video's | Leave unset or Keep, More options… |
+| The layout resolution is missing | Set to the video's | Leave unset, More options… |
+| The layout resolution differs | Keep | Set to the video's, More options… |
+| The video doesn't say its matrix; the video is HDR or wide gamut | none | Details |
+
+- **Resample** in the bar is the comparison window's default answer: it also sets a missing layout resolution to the video's.
+- **More options…** on the size question opens the comparison window described in [visual-language.md](visual-language.md#the-resolution-question). It doesn't block the editor. Esc or its close button goes back to the bar without an answer, and it closes by itself when its question no longer applies. On the other questions, More options… and Details open the message box with the explanation, every choice and "Don't ask again".
+- **×** is the same as keeping or leaving things as they are.
+- **Undo.** Each answer that changes the Document is one undo step, and a notice offers Undo.
+- **Settings.** "Don't ask again" and the rows in Settings › Video work as before. A saved action applies as soon as the video opens, but waits while the subtitles next to the video are still offered.
+- **Where it applies.** The bar belongs to one Document and one video. It hides while another tab is shown or the video is closed, and comes back with them. Answered questions aren't asked again until the user opens a video in that tab. A question that an edit or Undo settles goes away by itself.
+- **Full screen.** The bar waits in the main window and shows when full screen ends.
+
+A script that needs a script resolution the file doesn't give still asks in its own dialog and waits for the answer (`src/automation-ui/src/resolution_ui.rs`).

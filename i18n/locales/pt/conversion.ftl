@@ -74,6 +74,12 @@ conversion-also-set-the-layout-resolution = Também definir a resolução de lay
 
 conversion-don-t-ask-again = Não perguntar novamente
 
+conversion-more-options = Mais opções…
+
+conversion-the-subtitles-now-fit = As legendas agora se ajustam ao vídeo, { $arg1 } × { $arg2 }.
+
+conversion-the-script-resolution-is-now = A resolução do script agora é { $arg1 } × { $arg2 }.
+
 conversion-text-keeps-its-proportions-positions = O texto mantém as proporções. As posições acompanham a nova imagem.
 
 conversion-text-stretches-with-the-picture = O texto estica junto com a imagem.

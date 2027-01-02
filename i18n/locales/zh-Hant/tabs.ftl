@@ -56,13 +56,7 @@ tabs-you-are-asked-about-unsaved = 關閉前會詢問是否儲存尚未儲存的
 
 tabs-cancel = 取消
 
-tabs-open-video = 開啟影片
-
 tabs-open-with-the-video = 要隨影片一同開啟「{ $arg1 }」嗎？
-
-tabs-it-is-next-to-and = 此檔案與 { $arg1 } 位於同一資料夾且檔名相符。
-
-tabs-open-both = 一併開啟
 
 tabs-video-only = 僅開啟影片
 

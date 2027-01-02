@@ -56,13 +56,7 @@ tabs-you-are-asked-about-unsaved = 未保存の変更がある場合は保存す
 
 tabs-cancel = キャンセル
 
-tabs-open-video = 動画を開く
-
 tabs-open-with-the-video = 動画と一緒に「{ $arg1 }」を開きますか？
-
-tabs-it-is-next-to-and = { $arg1 } と同じフォルダーに同名のファイルが見つかりました。
-
-tabs-open-both = 両方開く
 
 tabs-video-only = 動画のみ開く
 

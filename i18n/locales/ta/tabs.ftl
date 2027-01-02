@@ -60,13 +60,7 @@ tabs-you-are-asked-about-unsaved = சேமிக்கப்படாத ம�
 
 tabs-cancel = ரத்துசெய்
 
-tabs-open-video = வீடியோவைத் திற
-
 tabs-open-with-the-video = வீடியோவுடன் “{ $arg1 }” ஐயும் திறக்கவா?
-
-tabs-it-is-next-to-and = { $arg1 } அருகில் பொருந்தும் பெயருடன் கண்டறியப்பட்டது.
-
-tabs-open-both = இரண்டையும் திற
 
 tabs-video-only = வீடியோ மட்டும்
 

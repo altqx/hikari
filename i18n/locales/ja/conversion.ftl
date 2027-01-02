@@ -74,6 +74,12 @@ conversion-also-set-the-layout-resolution = レイアウト解像度も動画に
 
 conversion-don-t-ask-again = 次回から確認しない
 
+conversion-more-options = その他のオプション…
+
+conversion-the-subtitles-now-fit = 字幕を動画（{ $arg1 } × { $arg2 }）に合わせました。
+
+conversion-the-script-resolution-is-now = スクリプト解像度を { $arg1 } × { $arg2 } に変更しました。
+
 conversion-text-keeps-its-proportions-positions = テキストの縦横比を保ち、位置を新しい画面に合わせます。
 
 conversion-text-stretches-with-the-picture = 画面に合わせてテキストを引き伸ばします。

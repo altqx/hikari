@@ -61,13 +61,7 @@ tabs-you-are-asked-about-unsaved = Pojawi się pytanie o zapisanie niezapisanych
 
 tabs-cancel = Anuluj
 
-tabs-open-video = Otwórz wideo
-
 tabs-open-with-the-video = Otworzyć „{ $arg1 }” razem z wideo?
-
-tabs-it-is-next-to-and = Znaleziono obok pliku { $arg1 } pod pasującą nazwą.
-
-tabs-open-both = Otwórz oba
 
 tabs-video-only = Tylko wideo
 

@@ -56,13 +56,7 @@ tabs-you-are-asked-about-unsaved = Bạn sẽ được hỏi lưu nếu có thay
 
 tabs-cancel = Huỷ
 
-tabs-open-video = Mở video
-
 tabs-open-with-the-video = Mở "{ $arg1 }" cùng với video?
-
-tabs-it-is-next-to-and = Tìm thấy cùng tên ngay cạnh { $arg1 }.
-
-tabs-open-both = Mở cả hai
 
 tabs-video-only = Chỉ mở video
 

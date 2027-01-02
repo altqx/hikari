@@ -74,6 +74,12 @@ conversion-also-set-the-layout-resolution = Atur juga resolusi tata letak mengik
 
 conversion-don-t-ask-again = Jangan tanyakan lagi
 
+conversion-more-options = Opsi lainnya…
+
+conversion-the-subtitles-now-fit = Subtitel kini pas dengan video, { $arg1 } × { $arg2 }.
+
+conversion-the-script-resolution-is-now = Resolusi skrip sekarang { $arg1 } × { $arg2 }.
+
 conversion-text-keeps-its-proportions-positions = Proporsi teks terjaga. Posisi mengikuti gambar baru.
 
 conversion-text-stretches-with-the-picture = Teks teregang mengikuti gambar.

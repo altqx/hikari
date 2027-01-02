@@ -1784,6 +1784,11 @@ impl LiveVideoFrameSource {
         lock(&self.inner).path.clone()
     }
 
+    pub fn path_and_metadata(&self) -> Option<(PathBuf, VideoMetadata)> {
+        let state = lock(&self.inner);
+        Some((state.path.clone()?, state.session.metadata()?))
+    }
+
     pub fn close(&self, now: Instant) {
         let mut s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         s.session.close(now);

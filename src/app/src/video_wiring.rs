@@ -767,6 +767,7 @@ fn open_video_and_wait(path: &Path, cx: &mut App) -> Result<VideoSourceMeta, Str
     let path = &media_path(path.to_path_buf());
     crate::video_open::cancel_video_open(cx);
     video_asked(path, cx);
+    crate::video_open::forget_video_answers(cx);
     crate::media_commands::close_timecodes(cx);
     let started = Instant::now();
     let opened = live.decoder_factory().open(path);
@@ -1662,6 +1663,84 @@ mod tests {
         activate(second, cx);
         activate(first, cx);
         assert_eq!((opened.load(Ordering::Relaxed), is_set(cx)), (1, false));
+    }
+
+    #[gpui::test]
+    fn a_resolution_answer_changes_only_the_document_and_video_it_named(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let dir = std::env::temp_dir().join(format!("hikari-video-bar-{}", std::process::id()));
+        fs::create_dir_all(&dir).expect("temp dir");
+        let ass = dir.join("ep01.ass");
+        let text = "[Script Info]\nScriptType: v4.00+\nPlayResX: 640\nPlayResY: 480\n\n\
+            [Events]\nDialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,Hello\n";
+        fs::write(&ass, text).expect("write ass");
+        let workspace = cx.update(|cx| {
+            let workspace = install_tabs_with_video(NamedDummyFactory, cx);
+            window_media::install(cx);
+            open_subtitle_file(&ass, cx).expect("open ass");
+            workspace
+        });
+        let named = workspace
+            .read_with(cx, |workspace, _| workspace.active_document())
+            .expect("a document");
+        let session = workspace
+            .read_with(cx, |workspace, _| workspace.session_entity(named))
+            .expect("a session");
+        let width = |cx: &mut gpui::TestAppContext| {
+            session.read_with(cx, |session, _| {
+                let value = session.document().script_info(b"PlayResX");
+                String::from_utf8_lossy(value.expect("PlayResX")).into_owned()
+            })
+        };
+        let open = |path: &'static str, cx: &mut gpui::TestAppContext| {
+            cx.update(|cx| {
+                open_video_then(PathBuf::from(path), VideoAudio::KeepLoaded, |_, _| {}, cx);
+            });
+            cx.run_until_parked();
+        };
+        let question = |cx: &mut gpui::TestAppContext| {
+            let bars = cx.update(|cx| hikari_shell::inline_bars(WindowId(0), cx));
+            let bar = bars.into_iter().next()?;
+            Some((bar.key, bar.actions[0].command.clone()))
+        };
+        let press = |command: &hikari_shell::BarCommand, cx: &mut gpui::TestAppContext| {
+            let answer = cx.update(|cx| {
+                CommandRegistry::dispatch_global(&command.id, &command.args, None, cx)
+            });
+            cx.run_until_parked();
+            answer.expect("an answer")["answered"] == true
+        };
+        let show = |document, cx: &mut gpui::TestAppContext| {
+            workspace.update(cx, |workspace, cx| workspace.set_active(document, cx));
+            cx.run_until_parked();
+        };
+
+        open("/v/first.mkv", cx);
+        let (_, resample_to_first) = question(cx).expect("a question");
+        assert_eq!(width(cx), "640");
+        open("/v/second.mkv", cx);
+        assert!(!press(&resample_to_first, cx));
+
+        let (size, resample) = question(cx).expect("a question");
+        let other = workspace.update(cx, |workspace, cx| workspace.create_new(cx));
+        cx.run_until_parked();
+        assert_eq!(question(cx), None);
+        assert!(!press(&resample, cx));
+        show(named, cx);
+        assert_eq!(question(cx), Some((size.clone(), resample.clone())));
+        assert_eq!(width(cx), "640");
+
+        assert!(press(&resample, cx));
+        assert_eq!(width(cx), "320");
+        let (next, _) = question(cx).expect("the matrix question");
+        assert_ne!(next, size);
+        session.update(cx, |session, cx| session.undo(cx));
+        assert_eq!(width(cx), "640");
+        show(other, cx);
+        show(named, cx);
+        assert_eq!(question(cx).expect("still the matrix question").0, next);
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[gpui::test]

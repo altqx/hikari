@@ -67,6 +67,7 @@ pub(crate) fn shown_document_replaced(old: DocumentId, new: DocumentId, cx: &mut
     {
         tabs.shown = Some(new);
     }
+    crate::video_questions::document_replaced(old, new, cx);
 }
 
 pub(crate) fn shown_media(cx: &App) -> Option<&TabMedia> {

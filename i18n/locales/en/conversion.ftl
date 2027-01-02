@@ -74,6 +74,12 @@ conversion-also-set-the-layout-resolution = Also set the layout resolution to th
 
 conversion-don-t-ask-again = Don’t ask again
 
+conversion-more-options = More options…
+
+conversion-the-subtitles-now-fit = The subtitles now fit the video, { $arg1 } × { $arg2 }.
+
+conversion-the-script-resolution-is-now = The script resolution is now { $arg1 } × { $arg2 }.
+
 conversion-text-keeps-its-proportions-positions = Text keeps its proportions. Positions follow the new picture.
 
 conversion-text-stretches-with-the-picture = Text stretches with the picture.

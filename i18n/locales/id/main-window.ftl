@@ -416,6 +416,12 @@ main-window-their-aspect-ratios-differ-set = Rasio aspeknya berbeda. Atur resolu
 
 main-window-this-is-usually-fine-if = Biasanya tidak masalah. Jika Anda belum memformat subtitel dan berencana melakukan typesetting pada video ini, samakan resolusi tata letak dengan video.
 
+main-window-the-ycbcr-matrix-is-now = Matriks YCbCr sekarang { $arg1 }.
+
+main-window-the-colours-were-converted = Warna telah dikonversi dan matriks YCbCr sekarang { $arg1 }.
+
+main-window-the-layout-resolution-is-now = Resolusi tata letak sekarang { $arg1 }.
+
 main-window-inserts-a-hard-space-at = Menyisipkan spasi tak terputus ({ $arg1 }) di posisi kursor penyunting baris
 
 main-window-insert-hard-space = Sisipkan spasi tak terputus

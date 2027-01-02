@@ -430,6 +430,12 @@ main-window-their-aspect-ratios-differ-set = Tỷ lệ khung hình của chúng 
 
 main-window-this-is-usually-fine-if = Điều này thường không sao. Nếu bạn chưa định dạng phụ đề và định typeset trên video này, hãy đặt độ phân giải bố cục khớp với video.
 
+main-window-the-ycbcr-matrix-is-now = Ma trận YCbCr hiện là { $arg1 }.
+
+main-window-the-colours-were-converted = Đã chuyển đổi màu và ma trận YCbCr hiện là { $arg1 }.
+
+main-window-the-layout-resolution-is-now = Độ phân giải bố cục hiện là { $arg1 }.
+
 main-window-inserts-a-hard-space-at = Chèn một khoảng trắng cứng ({ $arg1 }) tại con trỏ trong trình chỉnh sửa dòng
 
 main-window-insert-hard-space = Chèn khoảng trắng cứng

@@ -74,6 +74,12 @@ conversion-also-set-the-layout-resolution = ตั้งความละเอ
 
 conversion-don-t-ask-again = ไม่ต้องถามอีก
 
+conversion-more-options = ตัวเลือกเพิ่มเติม…
+
+conversion-the-subtitles-now-fit = คำบรรยายพอดีกับวิดีโอแล้ว { $arg1 } × { $arg2 }
+
+conversion-the-script-resolution-is-now = ความละเอียดสคริปต์เป็น { $arg1 } × { $arg2 } แล้ว
+
 conversion-text-keeps-its-proportions-positions = ข้อความคงสัดส่วนไว้ ตำแหน่งปรับตามภาพใหม่
 
 conversion-text-stretches-with-the-picture = ข้อความยืดไปพร้อมกับภาพ
