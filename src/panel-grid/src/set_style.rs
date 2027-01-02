@@ -1,4 +1,5 @@
 use gpui::App;
+use hikari_document::DocumentSession;
 use hikari_grid_core::{set_style, shared_detail, style_names};
 use hikari_shell::{
     CommandError, CommandRegistry, LiteralMenuItem, MenuItem, PickRequest, QuickPickItem,
@@ -16,18 +17,24 @@ struct FileStyles {
     of_selected: Option<String>,
 }
 
+fn text(name: &[u8]) -> String {
+    String::from_utf8_lossy(name).into_owned()
+}
+
+fn names_in(session: &DocumentSession) -> Vec<String> {
+    let names = style_names(session.document());
+    let mut names: Vec<String> = names.iter().map(|name| text(name)).collect();
+    names.sort_by_key(|name| name.to_ascii_lowercase());
+    names.dedup();
+    names
+}
+
 fn file_styles(cx: &App) -> Option<FileStyles> {
     let session = active_session_entity(cx)?;
     let session = session.read(cx).session();
-    let text = |name: &[u8]| String::from_utf8_lossy(name).into_owned();
     let shown = grid_action_lines(cx);
     let visible = |line| shown.as_ref().is_none_or(|lines| lines.contains(&line));
-    let mut names: Vec<String> = style_names(session.document())
-        .iter()
-        .map(|name| text(name))
-        .collect();
-    names.sort_by_key(|name| name.to_ascii_lowercase());
-    names.dedup();
+    let names = names_in(session);
     (!names.is_empty()).then(|| FileStyles {
         names,
         of_selected: shared_detail(session, Some(&visible), |line| text(&line.style)),
@@ -42,13 +49,12 @@ pub enum StyleChoice {
 }
 
 impl StyleChoice {
-    pub(crate) fn of_file(cx: &App) -> Option<Self> {
-        let styles = file_styles(cx)?;
-        Some(if styles.names.len() > MOST_MENU_STYLES {
-            Self::List
-        } else {
-            Self::Submenu
-        })
+    pub(crate) fn of_file(session: &DocumentSession) -> Option<Self> {
+        match names_in(session).len() {
+            0 => None,
+            1..=MOST_MENU_STYLES => Some(Self::Submenu),
+            _ => Some(Self::List),
+        }
     }
 
     pub(crate) fn row(self) -> MenuItem {

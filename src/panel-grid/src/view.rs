@@ -1976,9 +1976,10 @@ impl GridView {
                 .is_some_and(|line| Self::review_thread_on(line, cx)),
             problem_on: active.filter(|&line| Self::has_problem(line, cx)),
             note_on: active.filter(|&line| self.has_note(line)),
-            style_choice: (self.made.cursor().is_none())
-                .then(|| StyleChoice::of_file(cx))
-                .flatten(),
+            style_choice: self
+                .own_session(cx)
+                .filter(|_| self.made.cursor().is_none())
+                .and_then(|session| StyleChoice::of_file(session.read(cx).session())),
             has_ai_change: can_run(KEEP_AI_CHANGE),
             generated: self.generated_menu(cx),
             is_hss_karaoke: self.is_on_hss_karaoke(cx),
@@ -6148,7 +6149,7 @@ mod prefix_shaping_tests {
     use hikari_ass::load_ass;
     use hikari_document::Document;
     use hikari_grid_core::format_grid_text;
-    use hikari_shell::install_shell_globals;
+    use hikari_shell::{ContextMenuHost, Keymap, WorkspaceEntity, install_shell_globals};
 
     struct TestRoot {
         grid: Entity<GridView>,
@@ -6708,6 +6709,36 @@ mod prefix_shaping_tests {
             *surfaces.lock().expect("surfaces"),
             vec![ManualInputSurface::Grid]
         );
+    }
+
+    #[gpui::test]
+    fn the_row_menu_opens_while_its_grid_runs_the_commands(cx: &mut gpui::TestAppContext) {
+        let shell = WindowId(0);
+        let grid = cx.new(GridView::new);
+        let i18n = cx.update(|cx| {
+            gpui_component::init(cx);
+            install_shell_globals(cx);
+            let i18n = cx.new(|_| I18nEntity::bundled());
+            let workspace = cx.new(|_| WorkspaceEntity::new());
+            workspace.update(cx, |workspace, cx| workspace.create_new(cx));
+            cx.set_global(WorkspaceHandle(workspace));
+            crate::register_grid_commands(shell, grid.downgrade(), cx);
+            i18n
+        });
+        let window = cx.add_window(|window, _| {
+            let mut menus = ContextMenuHost::new(i18n, Keymap::with_defaults());
+            menus.bind_window(window.window_handle().window_id());
+            menus
+        });
+        cx.run_until_parked();
+        cx.update_window(window.into(), |_, window, cx| {
+            grid.update(cx, |grid, cx| {
+                grid.show_row_menu(Point::default(), window, cx);
+            });
+        })
+        .expect("open");
+        let is_open = window.read_with(cx, |menus, _| menus.is_open());
+        assert!(is_open.expect("open"));
     }
 
     #[gpui::test]
