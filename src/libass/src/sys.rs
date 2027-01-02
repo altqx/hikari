@@ -130,11 +130,13 @@ unsafe extern "C" {
     pub fn ass_library_init() -> *mut ASS_Library;
     pub fn ass_library_done(priv_: *mut ASS_Library);
     pub fn ass_set_extract_fonts(priv_: *mut ASS_Library, extract: c_int);
-    pub fn ass_add_font(
+    pub fn ass_add_font_ref(
         library: *mut ASS_Library,
         name: *const c_char,
         data: *const c_char,
-        data_size: c_int,
+        size: usize,
+        release: Option<unsafe extern "C" fn(*mut c_void)>,
+        opaque: *mut c_void,
     );
     pub fn ass_renderer_init(priv_: *mut ASS_Library) -> *mut ASS_Renderer;
     pub fn ass_renderer_done(priv_: *mut ASS_Renderer);
@@ -143,6 +145,7 @@ unsafe extern "C" {
         dispatch: Option<FrameDispatch>,
         opaque: *mut c_void,
     );
+    pub fn ass_set_frame_threads(priv_: *mut ASS_Renderer, threads: c_int);
     pub fn ass_set_frame_size(priv_: *mut ASS_Renderer, w: c_int, h: c_int);
     pub fn ass_set_storage_size(priv_: *mut ASS_Renderer, w: c_int, h: c_int);
     pub fn ass_set_cache_limits(priv_: *mut ASS_Renderer, glyph_max: c_int, bitmap_max_size: c_int);

@@ -11,7 +11,7 @@ use hikari_video::overlay::{
 use hikari_video::subtitle_render::{
     SubtitleRenderConfig, SubtitleRenderStatus, SubtitleRendererPort, SubtitleSurface,
 };
-use std::ffi::{CString, c_char, c_int};
+use std::ffi::{CString, c_char};
 use std::sync::{Arc, RwLock};
 use std::{fs, ptr, thread};
 
@@ -88,11 +88,13 @@ fn legacy_reference_render(
         sys::hikari_libass_silence_logs(lib);
         sys::ass_set_extract_fonts(lib, 0);
         let c_fam = CString::new(TEST_FONT_FAMILY).expect("cstr");
-        sys::ass_add_font(
+        sys::ass_add_font_ref(
             lib,
             c_fam.as_ptr(),
             font.as_ptr().cast::<c_char>(),
-            font.len() as c_int,
+            font.len(),
+            None,
+            ptr::null_mut(),
         );
         let r = sys::ass_renderer_init(lib);
         assert!(!r.is_null());
@@ -442,6 +444,66 @@ fn frames_match_legacys_composite_byte_for_byte() {
             assert_eq!(frame.pixels, OverlayPixels::from_vec(reference));
         }
     }
+}
+
+#[test]
+fn many_events_on_all_threads_match_one_thread() {
+    let (w, h) = (640, 360);
+    let mut script = heavy_test_script(w, h, "&H00F0F0F0");
+    for i in 0..60 {
+        let (x, y) = (20 + (i * 97) % 600, 20 + (i * 53) % 320);
+        let clip = if i % 5 == 0 {
+            "\\clip(m 0 0 l 640 0 320 360)"
+        } else {
+            ""
+        };
+        script.push_str(&format!(
+            "Dialogue: {},0:00:02.00,0:00:04.00,Sign,,0,0,0,,{{\\move({x},{y},{},{})\\t(\\frz{})\\blur{}{clip}\\p1}}m 0 0 l 90 0 60 50 0 40{{\\p0}}\n",
+            i % 3,
+            x + 30,
+            y - 10,
+            i * 13,
+            i % 4,
+        ));
+    }
+    let font = test_font();
+    let mut renderer = LibassRenderer::new();
+    renderer
+        .prepare(snapshot_of(script.as_bytes(), font.clone()))
+        .expect("script");
+    for ms in [1_500, 2_000, 2_042, 2_083, 3_900, 4_000, 2_500] {
+        let frame = renderer.render(ms * 1000, w, h).expect("frame");
+        assert!(
+            frame.pixels.as_slice() == legacy_reference_render(script.as_bytes(), &font, ms, w, h),
+            "at {ms} ms"
+        );
+    }
+}
+
+#[test]
+fn still_pictures_end_where_an_event_starts_ends_or_moves() {
+    const EVENTS: &str = "\
+Dialogue: 0,0:00:01.00,0:00:03.00,D,,0,0,0,,{\\pos(4,4)\\p1}m 0 0 l 20 0 20 20 0 20{\\p0}\n\
+Dialogue: 0,0:00:02.00,0:00:05.00,D,,0,0,0,,{\\pos(40,4)\\p1}m 0 0 l 20 0 20 20 0 20{\\p0}\n\
+Dialogue: 0,0:00:04.00,0:00:06.00,D,,0,0,0,,{\\move(4,30,60,40)\\p1}m 0 0 l 20 0 20 20 0 20{\\p0}\n";
+    let script = script_of(EVENTS);
+    let font = test_font();
+    let mut renderer = renderer_of(EVENTS);
+    for ms in [
+        0, 999, 1_000, 1_500, 1_999, 2_000, 2_500, 2_999, 3_000, 3_999, 4_000, 4_500, 5_500, 5_999,
+        6_000, 9_000, 1_200, 2_999, 999, 3_500,
+    ] {
+        assert_eq!(
+            draw(&mut renderer, ms),
+            legacy_reference_render(&script, &font, ms, 96, 64),
+            "at {ms} ms"
+        );
+    }
+
+    let blank = draw(&mut renderer, 9_000);
+    assert!(renderer.edit_event_start_in_place(0, 8_500));
+    renderer.notify_events_modified(0);
+    assert_ne!(draw(&mut renderer, 9_000), blank, "after an edit in place");
 }
 
 #[test]

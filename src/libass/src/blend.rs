@@ -355,12 +355,12 @@ unsafe impl Sync for ClippedBitmap {}
 // SAFETY: same synchronous borrow lifetime as `Sync`.
 unsafe impl Send for ClippedBitmap {}
 
-const BAND_ROWS: usize = 64;
-const MAX_OVERLAY_THREADS: usize = 6;
+const BAND_ROWS: usize = 32;
+const MAX_OVERLAY_THREADS: usize = 8;
 const PARALLEL_MIN_HEIGHT: usize = 256;
 const PARALLEL_MIN_BLEND_PIXELS: usize = 196_608;
 const PARALLEL_MIN_CLEAR_PIXELS: usize = 262_144;
-const PARALLEL_PIXELS_PER_WORKER: usize = 262_144;
+const PARALLEL_PIXELS_PER_WORKER: usize = 65_536;
 
 const SLOT_IDLE: u8 = 0;
 const SLOT_RUNNING: u8 = 1;
@@ -574,9 +574,8 @@ impl OverlayPool {
 pub(crate) fn overlay_pool() -> Option<&'static OverlayPool> {
     static POOL: OnceLock<Option<OverlayPool>> = OnceLock::new();
     POOL.get_or_init(|| {
-        let threads = thread::available_parallelism()
-            .map_or(1, |n| n.get())
-            .clamp(1, MAX_OVERLAY_THREADS);
+        let cores = thread::available_parallelism().map_or(1, |n| n.get());
+        let threads = if cores > 1 { (cores - 1).max(2) } else { 1 };
         OverlayPool::new(threads)
     })
     .as_ref()
@@ -779,7 +778,6 @@ pub(crate) unsafe fn clear_and_blend_bands(
     let work_pixels = blend_pixels.saturating_add(clear_pixels / 2);
     let use_parallel = allow_parallel
         && frame_height >= PARALLEL_MIN_HEIGHT
-        && work_pixels >= PARALLEL_PIXELS_PER_WORKER
         && (blend_pixels >= PARALLEL_MIN_BLEND_PIXELS || clear_pixels >= PARALLEL_MIN_CLEAR_PIXELS);
 
     if use_parallel && let Some(pool) = overlay_pool() {

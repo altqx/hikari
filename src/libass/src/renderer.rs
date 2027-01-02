@@ -13,10 +13,11 @@ use hikari_video::subtitle_render::{
 };
 use std::ffi::{CStr, CString, c_char, c_int, c_uint, c_void};
 use std::hash::{DefaultHasher, Hasher};
+use std::ops::Range;
 use std::ptr::{self, NonNull};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 const MAX_DIMENSION: i32 = 16_384;
 const MAX_CACHED_TRACKS: usize = 3;
@@ -24,12 +25,40 @@ const MAX_TRACK_BYTES: usize = 128 << 20;
 const BITMAP_CACHE_MIB: c_int = 64;
 const GLYPH_CACHE_MAX: c_int = 0;
 const MAX_SURFACE_SLOTS: usize = 16;
-const DISPATCH_LARGE_FRAME_PIXELS: usize = 1920 * 1080 + 1;
-const DISPATCH_MIN_JOBS: c_uint = 4;
-const DISPATCH_PLAYBACK_IDLE_MS: u128 = 12;
+const LARGE_FRAME_PIXELS: usize = 1920 * 1080 + 1;
+const MANY_EVENTS: usize = 16;
+const SUSTAINED_LOAD_GAP: Duration = Duration::from_millis(12);
+const COSTLY_DRAW: Duration = Duration::from_millis(3);
+const CHEAP_DRAW: Duration = Duration::from_millis(1);
 
-struct DispatchHints {
-    parallel: AtomicBool,
+/// Whether a frame is worth waking other threads for.
+#[derive(Default)]
+struct ParallelGate {
+    last_draw_end: Option<Instant>,
+    is_costly: bool,
+}
+
+impl ParallelGate {
+    fn is_open(&self, frame_pixels: usize, shown_events: usize) -> bool {
+        let is_sustained = || {
+            self.last_draw_end
+                .is_some_and(|end| end.elapsed() < SUSTAINED_LOAD_GAP)
+        };
+        frame_pixels >= LARGE_FRAME_PIXELS
+            || shown_events >= MANY_EVENTS
+            || self.is_costly
+            || is_sustained()
+    }
+
+    fn drew(&mut self, took: Duration) {
+        let threshold = if self.is_costly {
+            CHEAP_DRAW
+        } else {
+            COSTLY_DRAW
+        };
+        self.is_costly = took >= threshold;
+        self.last_draw_end = Some(Instant::now());
+    }
 }
 
 pub fn library_version() -> i32 {
@@ -53,7 +82,7 @@ impl FrameJobs {
 }
 
 unsafe extern "C" fn dispatch_frame(
-    user_data: *mut c_void,
+    may_use_pool: *mut c_void,
     job: Option<sys::FrameJob>,
     data: *mut c_void,
     count: c_uint,
@@ -64,7 +93,7 @@ unsafe extern "C" fn dispatch_frame(
     let Some(job) = job else {
         return -1;
     };
-    if data.is_null() {
+    if data.is_null() || may_use_pool.is_null() {
         return -1;
     }
     std::panic::catch_unwind(|| {
@@ -73,20 +102,9 @@ unsafe extern "C" fn dispatch_frame(
             jobs.run(0);
             return 0;
         }
-        let allow_parallel = if user_data.is_null() {
-            true
-        } else {
-            // SAFETY: `user_data` points to `Engine`'s heap-pinned `DispatchHints` while the dispatcher is registered.
-            unsafe {
-                (&*user_data.cast::<DispatchHints>())
-                    .parallel
-                    .load(Ordering::Relaxed)
-            }
-        };
-        let Some(pool) = (allow_parallel && count >= DISPATCH_MIN_JOBS)
-            .then(overlay_pool)
-            .flatten()
-        else {
+        // SAFETY: points to `Engine::may_use_pool`, which outlives the dispatcher's registration.
+        let may_use_pool = unsafe { &*may_use_pool.cast::<AtomicBool>() }.load(Ordering::Relaxed);
+        let Some(pool) = may_use_pool.then(overlay_pool).flatten() else {
             for i in 0..count {
                 jobs.run(i);
             }
@@ -106,6 +124,15 @@ unsafe extern "C" fn dispatch_frame(
         0
     })
     .unwrap_or(-1)
+}
+
+fn events_of(track: &ASS_Track) -> &[ASS_Event] {
+    let count = track.n_events.max(0) as usize;
+    if count == 0 || track.events.is_null() {
+        return &[];
+    }
+    // SAFETY: libass guarantees `events` holds `n_events` valid entries.
+    unsafe { std::slice::from_raw_parts(track.events, count) }
 }
 
 fn script_hash(data: &[u8]) -> u64 {
@@ -227,16 +254,26 @@ impl Drop for ReplayTrackGuard<'_> {
     }
 }
 
+struct StillFrame {
+    times: Range<i64>,
+    images: *mut ASS_Image,
+}
+
+fn frame_threads() -> c_int {
+    overlay_pool().map_or(1, |pool| pool.max_threads() as c_int)
+}
+
 struct Engine {
     library: NonNull<ASS_Library>,
     renderer: NonNull<ASS_Renderer>,
-    dispatch_hints: Box<DispatchHints>,
-    last_draw_end: Option<Instant>,
+    may_use_pool: Box<AtomicBool>,
+    gate: ParallelGate,
     key: FontKey,
     _fonts: Vec<FontLease>,
     tracks: Vec<CachedTrack>,
     replay_plan: ReplayPlan,
     replay_events: Vec<ASS_Event>,
+    still: Option<StillFrame>,
     frame_width: i32,
     frame_height: i32,
     storage_width: i32,
@@ -258,11 +295,13 @@ impl Engine {
             sys::ass_set_extract_fonts(lib.as_ptr(), 0);
             for lease in &snapshot.fonts {
                 if let Ok(c_name) = CString::new(lease.family.as_bytes()) {
-                    sys::ass_add_font(
+                    sys::ass_add_font_ref(
                         lib.as_ptr(),
                         c_name.as_ptr(),
                         lease.bytes.as_ptr().cast::<c_char>(),
-                        lease.bytes.len() as c_int,
+                        lease.bytes.len(),
+                        None,
+                        ptr::null_mut(),
                     );
                 }
             }
@@ -286,16 +325,17 @@ impl Engine {
         } else {
             sys::ASS_FONTPROVIDER_NONE
         };
-        let mut dispatch_hints = Box::new(DispatchHints {
-            parallel: AtomicBool::new(true),
-        });
-        // SAFETY: `renderer` is valid and `dispatch_hints` stays heap-pinned inside `Engine` until `Drop`.
+        let may_use_pool = Box::new(AtomicBool::new(true));
+        // SAFETY: `renderer` is valid and `may_use_pool` stays heap-pinned inside `Engine` until `Drop`.
         unsafe {
             sys::ass_set_frame_dispatch(
                 renderer.as_ptr(),
                 Some(dispatch_frame),
-                ptr::from_mut(dispatch_hints.as_mut()).cast::<c_void>(),
+                ptr::from_ref(may_use_pool.as_ref())
+                    .cast_mut()
+                    .cast::<c_void>(),
             );
+            sys::ass_set_frame_threads(renderer.as_ptr(), frame_threads());
             sys::ass_set_cache_limits(renderer.as_ptr(), GLYPH_CACHE_MAX, BITMAP_CACHE_MIB);
             sys::ass_set_fonts(
                 renderer.as_ptr(),
@@ -309,13 +349,14 @@ impl Engine {
         Ok(Self {
             library: lib,
             renderer,
-            dispatch_hints,
-            last_draw_end: None,
+            may_use_pool,
+            gate: ParallelGate::default(),
             key,
             _fonts: snapshot.fonts.clone(),
             tracks: Vec::new(),
             replay_plan: ReplayPlan::default(),
             replay_events: Vec::new(),
+            still: None,
             frame_width: 0,
             frame_height: 0,
             storage_width: 0,
@@ -334,6 +375,7 @@ impl Engine {
             .position(|t| t.hash == hash && t.size == size)
         {
             self.tracks[..=pos].rotate_right(1);
+            self.still = None;
             true
         } else {
             false
@@ -342,6 +384,7 @@ impl Engine {
 
     fn show(&mut self, track: CachedTrack) -> Vec<CachedTrack> {
         self.tracks.insert(0, track);
+        self.still = None;
         let mut total = 0usize;
         let mut keep = 0usize;
         for (i, t) in self.tracks.iter().enumerate() {
@@ -356,37 +399,35 @@ impl Engine {
     }
 
     fn draw(&mut self, ms: i64, change: &mut c_int) -> (*mut ASS_Image, bool, bool) {
-        let frame_pixels =
-            (self.frame_width.max(0) as usize).saturating_mul(self.frame_height.max(0) as usize);
-        let sustained_load = self
-            .last_draw_end
-            .is_some_and(|end| end.elapsed().as_millis() < DISPATCH_PLAYBACK_IDLE_MS);
-        let allow_parallel = frame_pixels >= DISPATCH_LARGE_FRAME_PIXELS || sustained_load;
-        self.dispatch_hints
-            .parallel
-            .store(allow_parallel, Ordering::Relaxed);
+        if let Some(still) = &self.still
+            && still.times.contains(&ms)
+        {
+            *change = 0;
+            return (still.images, false, true);
+        }
+        self.still = None;
 
+        let started = Instant::now();
         let renderer = self.renderer.as_ptr();
         let library = self.library.as_ptr();
         let current = self.tracks.first_mut().expect("track present");
         let track = current.track.as_ptr();
+        let allow_parallel;
         {
             // SAFETY: `track` is valid under the renderer lock.
-            let raw = unsafe { &*track };
-            let count = raw.n_events.max(0) as usize;
-            if count > 0 && !raw.events.is_null() {
-                // SAFETY: libass guarantees `events` holds `n_events` valid entries.
-                let events = unsafe { std::slice::from_raw_parts(raw.events, count) };
-                // SAFETY: `events` belongs to the live `track`.
-                unsafe {
-                    current
-                        .stacking
-                        .plan_for_frame(events, ms, &mut self.replay_plan);
-                }
-            } else {
-                self.replay_plan.batches.clear();
-                self.replay_plan.direct_placed.clear();
+            let events = events_of(unsafe { &*track });
+            // SAFETY: `events` belongs to the live `track`.
+            unsafe {
+                current
+                    .stacking
+                    .plan_for_frame(events, ms, &mut self.replay_plan);
             }
+            let frame_pixels = (self.frame_width.max(0) as usize)
+                .saturating_mul(self.frame_height.max(0) as usize);
+            allow_parallel = self
+                .gate
+                .is_open(frame_pixels, current.stacking.shown_at(events, ms));
+            self.may_use_pool.store(allow_parallel, Ordering::Relaxed);
         }
 
         let replayed = !self.replay_plan.batches.is_empty();
@@ -450,7 +491,10 @@ impl Engine {
         current
             .stacking
             .mark_placed(&self.replay_plan.direct_placed);
-        self.last_draw_end = Some(Instant::now());
+        // SAFETY: `track` is valid under the renderer lock.
+        let times = unsafe { current.stacking.still_around(events_of(&*track), ms) };
+        self.still = times.map(|times| StillFrame { times, images });
+        self.gate.drew(started.elapsed());
         (images, replayed, allow_parallel)
     }
 
@@ -460,6 +504,7 @@ impl Engine {
             || storage_w != self.storage_width
             || storage_h != self.storage_height;
         if resized {
+            self.still = None;
             for track in &mut self.tracks {
                 track.stacking.reset_placed();
             }
@@ -1050,6 +1095,7 @@ impl LibassRenderer {
             }
             current.layout_epoch = current.layout_epoch.wrapping_add(1);
             current.stacking.invalidate_all();
+            engine.still = None;
             guard.redraw = true;
         }
     }
@@ -1066,7 +1112,7 @@ impl LibassRenderer {
         // SAFETY: `track` is valid and `n_events` bounds `events`.
         unsafe {
             let t = &*track.as_ptr();
-            if event_index >= t.n_events.max(0) as usize || t.events.is_null() {
+            if event_index >= events_of(t).len() {
                 return false;
             }
             (*t.events.add(event_index)).start = new_start_ms;
@@ -1321,7 +1367,7 @@ impl LibassRenderer {
         let state = &mut *guard;
         let engine = state.engine.as_mut().expect("engine present");
         engine.ensure_sizes(cfg_w, cfg_h, stor_w, stor_h);
-        let (images, _replayed, _allow_parallel) = engine.draw(pts_ms, &mut change);
+        let (images, _, _) = engine.draw(pts_ms, &mut change);
         let renderer_ptr = engine.renderer.as_ptr();
         // SAFETY: `renderer_ptr` and `images` are valid under lock.
         let packed = unsafe {
@@ -1544,24 +1590,19 @@ unsafe fn count_render_cost(
     mut images: *mut ASS_Image,
 ) {
     cost.counted = true;
-    let n_events = track.n_events.max(0) as usize;
-    if n_events > 0 && !track.events.is_null() {
-        // SAFETY: libass guarantees `track.events` has `n_events` valid entries.
-        let events = unsafe { std::slice::from_raw_parts(track.events, n_events) };
-        for ev in events {
-            if ev.start > ms || ev.start + ev.duration <= ms {
-                continue;
+    for ev in events_of(track) {
+        if ev.start > ms || ev.start + ev.duration <= ms {
+            continue;
+        }
+        cost.events += 1;
+        if !ev.text.is_null() {
+            // SAFETY: libass guarantees `ev.text` is NUL-terminated.
+            let text = unsafe { CStr::from_ptr(ev.text) }.to_string_lossy();
+            if any_tag(&text, is_blur_tag) {
+                cost.blurred += 1;
             }
-            cost.events += 1;
-            if !ev.text.is_null() {
-                // SAFETY: libass guarantees `ev.text` is NUL-terminated.
-                let text = unsafe { CStr::from_ptr(ev.text) }.to_string_lossy();
-                if any_tag(&text, is_blur_tag) {
-                    cost.blurred += 1;
-                }
-                if any_tag(&text, is_vector_clip_tag) {
-                    cost.vector_clips += 1;
-                }
+            if any_tag(&text, is_vector_clip_tag) {
+                cost.vector_clips += 1;
             }
         }
     }

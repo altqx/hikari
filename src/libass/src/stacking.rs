@@ -1,6 +1,7 @@
 use crate::sys::ASS_Event;
 use std::collections::HashSet;
 use std::ffi::{CStr, c_char};
+use std::ops::Range;
 
 const BLOCK_SHIFT: usize = 6;
 const BLOCK_SIZE: usize = 1 << BLOCK_SHIFT;
@@ -46,6 +47,7 @@ impl ReplayPlan {
 pub(crate) struct StackingState {
     blocks: Vec<BlockRange>,
     states: Vec<u8>,
+    animated: Vec<Option<bool>>,
     built_len: usize,
     any_placed: bool,
 }
@@ -66,6 +68,7 @@ impl StackingState {
     pub(crate) fn invalidate_all(&mut self) {
         self.blocks.clear();
         self.states.clear();
+        self.animated.clear();
         self.built_len = 0;
         self.any_placed = false;
     }
@@ -106,8 +109,70 @@ impl StackingState {
         }
         self.states.clear();
         self.states.resize(events.len(), STATE_UNKNOWN);
+        self.animated.clear();
+        self.animated.resize(events.len(), None);
         self.built_len = events.len();
         self.any_placed = false;
+    }
+
+    pub(crate) fn shown_at(&mut self, events: &[ASS_Event], ms: i64) -> usize {
+        self.ensure_built(events);
+        let is_shown = |ev: &&ASS_Event| {
+            ev.duration > 0 && ev.start <= ms && ms < ev.start.saturating_add(ev.duration)
+        };
+        self.blocks
+            .iter()
+            .zip(events.chunks(BLOCK_SIZE))
+            .filter(|(block, _)| block.min_start <= ms && ms < block.max_end)
+            .map(|(_, events)| events.iter().filter(is_shown).count())
+            .sum()
+    }
+
+    /// The times around `ms` that show the same picture, or `None` when a shown event can move.
+    ///
+    /// # Safety
+    /// `events` must be the live slice of events of the track being rendered.
+    pub(crate) unsafe fn still_around(
+        &mut self,
+        events: &[ASS_Event],
+        ms: i64,
+    ) -> Option<Range<i64>> {
+        self.ensure_built(events);
+        let mut still = i64::MIN..i64::MAX;
+        let mut narrow = |start: i64, end: i64| {
+            if end <= ms {
+                still.start = still.start.max(end);
+            } else if start > ms {
+                still.end = still.end.min(start);
+            } else {
+                still.start = still.start.max(start);
+                still.end = still.end.min(end);
+            }
+        };
+        for (b, block) in self.blocks.iter().enumerate() {
+            if ms < block.min_start || ms >= block.max_end {
+                narrow(block.min_start, block.max_end);
+                continue;
+            }
+            let first = b << BLOCK_SHIFT;
+            let last = (first + BLOCK_SIZE).min(events.len());
+            for (ev, animated) in events[first..last]
+                .iter()
+                .zip(&mut self.animated[first..last])
+            {
+                if ev.duration <= 0 {
+                    continue;
+                }
+                let end = ev.start.saturating_add(ev.duration);
+                let is_shown = ev.start <= ms && ms < end;
+                // SAFETY: `events` is live for the duration of this call.
+                if is_shown && *animated.get_or_insert_with(|| unsafe { can_move(ev) }) {
+                    return None;
+                }
+                narrow(ev.start, end);
+            }
+        }
+        Some(still)
     }
 
     /// # Safety
@@ -283,6 +348,27 @@ unsafe fn classify_event(states: &mut [u8], events: &[ASS_Event], eid: usize) ->
     };
     states[eid] = state;
     state
+}
+
+/// # Safety
+/// `ev.effect` and `ev.text` must be null or point to NUL-terminated C strings.
+unsafe fn can_move(ev: &ASS_Event) -> bool {
+    let bytes_of = |text: *const c_char| {
+        if text.is_null() {
+            return &[][..];
+        }
+        // SAFETY: `text` is non-null and NUL-terminated.
+        unsafe { CStr::from_ptr(text) }.to_bytes()
+    };
+    !bytes_of(ev.effect).is_empty() || has_animated_tag(bytes_of(ev.text))
+}
+
+fn has_animated_tag(text: &[u8]) -> bool {
+    const ANIMATED: [&[u8]; 5] = [b"k", b"K", b"t", b"move", b"fad"];
+    text.split(|&b| b == b'\\').skip(1).any(|tag| {
+        let tag = tag.trim_ascii_start();
+        ANIMATED.iter().any(|name| tag.starts_with(name))
+    })
 }
 
 /// # Safety
@@ -493,6 +579,44 @@ mod tests {
                 want,
                 "effect={effect:?} text={text:?}"
             );
+        }
+    }
+
+    #[test]
+    fn only_pictures_without_animation_are_still() {
+        for (effect, text, want) in [
+            (
+                "",
+                "Plain line\\Nand {\\an8\\blur2\\fnkai\\pos(1,2)}more",
+                true,
+            ),
+            ("", "{\\clip(0,0,10,10)\\1a&H80&}Clipped", true),
+            ("", "{\\k20}Ka{\\kf30}ra", false),
+            ("", "{\\K20}Ka", false),
+            ("", "{\\an5\\t(0,500,\\fs40)}Grows", false),
+            ("", "{\\ move(0,0,9,9)}Spaced", false),
+            ("", "{\\fad(200,0)}Fades", false),
+            ("", "{\\fade(255,0,255,0,1,2,3)}Fades", false),
+            ("Banner;20", "Scrolls", false),
+        ] {
+            let (effect_c, text_c) = (CString::new(effect).unwrap(), CString::new(text).unwrap());
+            let event = ASS_Event {
+                start: 1_000,
+                duration: 2_000,
+                read_order: 0,
+                layer: 0,
+                style: 0,
+                name: std::ptr::null_mut(),
+                margin_l: 0,
+                margin_r: 0,
+                margin_v: 0,
+                effect: effect_c.as_ptr().cast_mut(),
+                text: text_c.as_ptr().cast_mut(),
+                render_priv: std::ptr::null_mut(),
+            };
+            // SAFETY: `event` points to live CStrings for the test duration.
+            let still = unsafe { StackingState::default().still_around(&[event], 1_500) };
+            assert_eq!(still, want.then_some(1_000..3_000), "{effect:?} {text:?}");
         }
     }
 

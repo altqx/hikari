@@ -1,6 +1,6 @@
 {
   "name": "libass",
-  "version-string": "0.17.5-altqx-e5752864",
+  "version-string": "0.17.5-altqx-93d1796b",
   "description": "libass subtitle renderer from the altqx/libass fork (Hikari-owned port: explicit font providers, no libunibreak, font identity diagnostics)",
   "homepage": "https://github.com/altqx/libass",
   "license": "ISC",
