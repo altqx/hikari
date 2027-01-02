@@ -47,6 +47,7 @@ pub mod translation_matching;
 pub mod translation_panel;
 
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
@@ -58,9 +59,9 @@ use hikari_hss::{has_changed_generated_lines, without_source_stamp};
 use hikari_seams::{NoopRegexEngine, RegexEngine};
 pub(crate) use hikari_shell::with_i18n as with_app_i18n;
 use hikari_shell::{
-    CommandAvailability, CommandDescriptor, CommandError, CommandRegistry, HotkeyWindow, Need,
-    PanelRegistrationStore, ServiceRegistryGlobal, WorkspaceHandle, commit_pending_edits,
-    needs_met,
+    CaretFixRows, CommandAvailability, CommandDescriptor, CommandError, CommandRegistry,
+    HotkeyWindow, Need, PanelRegistrationStore, ServiceRegistryGlobal, WorkspaceHandle,
+    commit_pending_edits, needs_met,
 };
 use hikari_subtitle::SubtitleFormat;
 use hikari_tools::export_steps::{
@@ -576,6 +577,7 @@ pub fn register_tools_ui(cx: &mut App, style_catalog_dir: PathBuf) {
     }
 
     problems_panel::ensure_qc_notes_panel(cx);
+    cx.set_global(CaretFixRows(Rc::new(problems_panel::caret_fix_menu_rows)));
     hikari_shell::register_panel_menu(cx, PROBLEMS_PANEL_NAME, |_| qc_notes_menu_rows());
 
     if cx.has_global::<CommandRegistry>() {
@@ -643,9 +645,15 @@ pub fn register_tools_ui(cx: &mut App, style_catalog_dir: PathBuf) {
                 }
                 let line = args.get("line").and_then(Value::as_u64).map(LineId);
                 let block = args.get("block").and_then(Value::as_str).map(str::to_owned);
-                problems_panel::in_shown_qc_notes_panel(cx, move |panel, window, cx| {
-                    panel.show_problems(line, block.as_deref(), window, cx);
-                });
+                let notes_on =
+                    line.filter(|_| args.get("notes").and_then(Value::as_bool) == Some(true));
+                problems_panel::in_shown_qc_notes_panel(
+                    cx,
+                    move |panel, window, cx| match notes_on {
+                        Some(line) => panel.show_notes(line, window, cx),
+                        None => panel.show_problems(line, block.as_deref(), window, cx),
+                    },
+                );
                 Ok(json!({ "panel": PROBLEMS_PANEL_NAME }))
             });
             reg.register(CommandDescriptor::custom(
@@ -669,7 +677,12 @@ pub fn register_tools_ui(cx: &mut App, style_catalog_dir: PathBuf) {
                 });
                 reg.set_availability(cmd, require_open_document);
             }
-            reg.register_handler(problems_panel::QUICK_FIX_COMMAND_ID, |_args, window, cx| {
+            reg.register_handler(problems_panel::QUICK_FIX_COMMAND_ID, |args, window, cx| {
+                let fix = args.get("fix").and_then(Value::as_u64);
+                if let Some((problem, fix)) = args.get("problem").and_then(Value::as_str).zip(fix) {
+                    problems_panel::apply_chosen_fix(problem, fix as usize, cx);
+                    return Ok(json!({ "handled": true }));
+                }
                 let Some(window) = window else {
                     return Err(CommandError::WindowRequired(
                         problems_panel::QUICK_FIX_COMMAND_ID.into(),

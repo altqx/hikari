@@ -144,8 +144,9 @@ pub use editbox_selection::{
     EditboxSelection, EditboxSelectionFn, EditboxSelectionSource, editbox_selection,
 };
 pub use edited_caret::{
-    EditedCaret, EditedCaretFn, EditedCaretSource, LineSelection, LineSelectionPort, LineSpan,
-    LineText, ReadLineSelectionFn, SelectInLineFn, edited_caret, line_selection, select_in_line,
+    CaretFixRows, CaretFixRowsFn, EditedCaret, EditedCaretFn, EditedCaretSource, LineSelection,
+    LineSelectionPort, LineSpan, LineText, ReadLineSelectionFn, SelectInLineFn, caret_fix_rows,
+    edited_caret, line_selection, select_in_line,
 };
 pub use file_dialog::{
     AUDIO_EXTENSIONS, FileDialogBackend, FileDialogCallback, FileDialogOutcome, FileDialogRole,

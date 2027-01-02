@@ -1408,29 +1408,57 @@ impl ProblemsPanelView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.show_all_of(Page::Problems, cx);
+        let keys = block.map(made_problems::keys_of);
+        let is_of_block =
+            |entry: &ProblemListEntry| keys.as_ref().is_some_and(|it| entry.key.starts_with(it));
+        let is_on_line =
+            |entry: &ProblemListEntry| line.is_some() && entry.line_id == line && !entry.is_note();
+        self.choose_first(
+            &[
+                &|entry| is_of_block(entry) && is_on_line(entry),
+                &is_of_block,
+                &is_on_line,
+            ],
+            cx,
+        );
+        self.reveal_chosen(window, cx);
+    }
+
+    /// Chooses the first note of `line`.
+    pub(crate) fn show_notes(&mut self, line: LineId, window: &mut Window, cx: &mut Context<Self>) {
+        self.refresh_qc(cx);
+        self.show_all_of(Page::Notes, cx);
+        self.note_kind = None;
+        self.qc.section.clear();
+        self.choose_first(
+            &[&|entry| entry.is_note() && entry.line_id == Some(line)],
+            cx,
+        );
+        self.reveal_chosen(window, cx);
+    }
+
+    fn show_all_of(&mut self, page: Page, cx: &mut Context<Self>) {
         self.read_file_problems(cx);
-        self.turn_to(Page::Problems, cx);
+        self.turn_to(page, cx);
         self.severity_filter = None;
         self.source_filter = None;
-        if self.page().is_some() {
-            let listed = self.listed(cx);
-            let entries = &listed.entries;
-            let is_on_line = |entry: &&ProblemListEntry| line.is_some() && entry.line_id == line;
-            let keys = block.map(made_problems::keys_of);
-            let is_of_block = |entry: &&ProblemListEntry| {
-                keys.as_ref().is_some_and(|it| entry.key.starts_with(it))
-            };
-            let asked = entries
-                .iter()
-                .find(|entry| is_of_block(entry) && is_on_line(entry))
-                .or_else(|| entries.iter().find(is_of_block))
-                .or_else(|| entries.iter().find(is_on_line));
-            if let Some(entry) = asked {
-                self.chosen_key = Some(entry.key.clone());
-            } else if self.chosen_key.is_none() {
-                self.chosen_key = entries.first().map(|entry| entry.key.clone());
-            }
+    }
+
+    fn choose_first(&mut self, choices: &[&dyn Fn(&ProblemListEntry) -> bool], cx: &App) {
+        let listed = self.listed(cx);
+        let entries = &listed.entries;
+        let asked = choices
+            .iter()
+            .find_map(|is_asked| entries.iter().find(|entry| is_asked(entry)));
+        if let Some(entry) = asked {
+            self.chosen_key = Some(entry.key.clone());
+        } else if self.chosen_key.is_none() {
+            self.chosen_key = entries.first().map(|entry| entry.key.clone());
         }
+    }
+
+    fn reveal_chosen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.scroll_to_chosen = true;
         self.focus_handle.focus(window, cx);
         self.list_wants_focus = true;
@@ -3894,6 +3922,41 @@ pub(crate) fn quick_fix_at_caret(window: &mut Window, cx: &mut App) {
     }
 }
 
+pub(crate) fn caret_fix_menu_rows(caret: &EditedCaret, cx: &mut App) -> Vec<MenuItem> {
+    let Some(panel) = ensure_qc_notes_panel(cx) else {
+        return Vec::new();
+    };
+    let fixes = quick_fixes_at_caret(&panel.read(cx).store, caret);
+    fixes
+        .into_iter()
+        .enumerate()
+        .map(|(row, choice)| {
+            let title = choice.fix.title.replace('&', "&&");
+            let fix = MenuItem::literal(QUICK_FIX_COMMAND_ID, title)
+                .icon("edit")
+                .detail(choice.source_name)
+                .args(json!({ "problem": choice.problem_id, "fix": choice.fix_index }))
+                .enabled(true);
+            if row == 0 {
+                fix.into()
+            } else {
+                fix.without_icon_and_shortcut().into()
+            }
+        })
+        .collect()
+}
+
+pub(crate) fn apply_chosen_fix(problem: &str, fix: usize, cx: &mut App) {
+    let Some(panel) = ensure_qc_notes_panel(cx) else {
+        return;
+    };
+    panel.update(cx, |panel, cx| {
+        if !panel.apply_quick_fix(problem, fix, cx) {
+            panel.say_no_quick_fix("qc-notes-the-fix-could-not-be", cx);
+        }
+    });
+}
+
 fn open_caret_fix_menu(
     panel: Entity<ProblemsPanelView>,
     caret: &EditedCaret,
@@ -4243,6 +4306,66 @@ section: Timing
         panel.read_with(cx, |panel, cx| {
             assert!(panel.listed(cx).entries.is_empty());
         });
+    }
+
+    #[gpui::test]
+    fn a_mark_in_the_grid_leads_to_the_problem_or_note_of_its_line(cx: &mut TestAppContext) {
+        const FILE: &str = "[Script Info]
+ScriptType: v4.00+
+Hikari QC 1: 0:00:01.00,Timing,open,Early
+Hikari QC 2: 0:00:03.00,Timing,open,Late
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,One
+Dialogue: 0,0:00:03.00,0:00:04.00,Default,,0,0,0,,Two
+";
+        let staged = StagedOpen {
+            path: "ep.ass".into(),
+            loaded: hikari_ass::load_ass(FILE.as_bytes()),
+            file_bytes: FILE.as_bytes().to_vec(),
+            replaces: None,
+        };
+        cx.update(gpui_component::init);
+        let (panel, workspace) = panel_of(staged, cx);
+        cx.run_until_parked();
+        let (document, lines) = workspace.read_with(cx, |workspace, cx| {
+            let session = workspace.active_session_entity().unwrap();
+            let lines: Vec<LineId> = session.read(cx).document().lines().map(|l| l.id).collect();
+            (workspace.active_document().unwrap(), lines)
+        });
+        let window = cx.add_window(|_, _| Empty);
+        window
+            .update(cx, |_, window, cx| {
+                panel.update(cx, |panel, cx| {
+                    let found = lines
+                        .iter()
+                        .map(|&line| Problem {
+                            line,
+                            message: "Too short".to_owned(),
+                            ..Problem::default()
+                        })
+                        .collect();
+                    panel
+                        .store
+                        .set("test", "test", "Test", document.0, "", found);
+                    let chosen = |panel: &ProblemsPanelView, cx: &App| {
+                        let listed = panel.listed(cx);
+                        let row = listed.position(panel.chosen_key()).unwrap();
+                        let entry = &listed.entries[row];
+                        (entry.kind, entry.line_id)
+                    };
+                    panel.qc.section = "Other".to_owned();
+                    panel.show_notes(lines[1], window, cx);
+                    assert_eq!(chosen(panel, cx), (ProblemEntryKind::Note, Some(lines[1])));
+                    panel.show_problems(Some(lines[1]), None, window, cx);
+                    assert_eq!(
+                        chosen(panel, cx),
+                        (ProblemEntryKind::Problem, Some(lines[1]))
+                    );
+                });
+            })
+            .unwrap();
     }
 
     #[gpui::test]
