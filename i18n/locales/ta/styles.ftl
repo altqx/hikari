@@ -102,6 +102,35 @@ styles-deleted-unused-styles =
        *[other] பயன்படுத்தப்படாத { $count } பாணிகள் நீக்கப்பட்டன
     }
 
+styles-deleted-style = “{ $arg1 }” பாணி நீக்கப்பட்டது
+
+styles-deleted-styles =
+    { $count ->
+        [one] { $count } பாணி நீக்கப்பட்டது
+       *[other] { $count } பாணிகள் நீக்கப்பட்டன
+    }
+
+styles-used-by-lines =
+    { $count ->
+        [0] எந்த வரியும் இதைப் பயன்படுத்தவில்லை.
+        [one] { $count } வரி பயன்படுத்தியது.
+       *[other] { $count } வரிகள் பயன்படுத்தின.
+    }
+
+styles-from-the-catalogue-named = “{ $arg1 }” பட்டியலிலிருந்து.
+
+styles-delete-the-style = “{ $arg1 }” பாணியை நீக்கவா?
+
+styles-delete-the-styles =
+    { $count ->
+        [one] { $count } பாணியை நீக்கவா?
+       *[other] { $count } பாணிகளை நீக்கவா?
+    }
+
+styles-this-can-t-be-undone = இதைச் செயல்தவிர்க்க முடியாது.
+
+styles-changed-nothing-deleted = இந்தக் கேள்வி திறந்திருந்தபோது பாணிகள் மாறிவிட்டன. எதுவும் நீக்கப்படவில்லை.
+
 styles-every-style-is-used-by = ஒவ்வொரு பாணியும் பயன்பாட்டில் உள்ளது.
 
 styles-undo-puts-them-back = இதைச் செயல்தவிர்க்கலாம்.
@@ -142,6 +171,8 @@ styles-its-styles-go-with-it =
 
 styles-a-style-needs-a-name = பாணிப் பெயரை உள்ளிடவும்.
 
+styles-enter-a-number = “{ $arg1 }” புலத்தில் ஓர் எண்ணை உள்ளிடவும்.
+
 styles-the-catalogue-already-has-a = பட்டியலில் “{ $arg1 }” என்ற பாணி ஏற்கெனவே உள்ளது.
 
 styles-this-file-already-has-a = இந்தக் கோப்பில் “{ $arg1 }” என்ற பாணி ஏற்கெனவே உள்ளது.
@@ -175,6 +206,8 @@ styles-catalogue-styles = பட்டியல் பாணிகள்
 styles-styles-in-this-file = இந்தக் கோப்பிலுள்ள பாணிகள்
 
 styles-changes-not-applied = மாற்றங்கள் பயன்படுத்தப்படவில்லை
+
+styles-apply-or-revert-first = முதலில் பாணி மேலாளரில் இந்தப் பாணியின் மாற்றங்களைப் பயன்படுத்தவும் அல்லது திரும்பப்பெறவும்.
 
 styles-duplicate = நகலாக்கு
 
@@ -379,6 +412,10 @@ styles-text = { $arg1 } ({ $arg2 })
 
 styles-copy-of = { $arg1 }-இன் நகல்
 
+styles-duplicated-style = “{ $arg1 }” பாணி நகலாக்கப்பட்டது
+
+styles-the-copy-is-named = நகலின் பெயர் “{ $arg1 }”.
+
 styles-could-not-save-the-catalogue = “{ $arg1 }” பட்டியலைச் சேமிக்க முடியவில்லை.
 
 styles-could-not-delete-the-catalogue = “{ $arg1 }” பட்டியலை நீக்க முடியவில்லை.
@@ -426,8 +463,6 @@ styles-new-style-83e5cf73 = புதிய பாணி…
 styles-edit-style-478f8bcc = பாணியைத் திருத்து…
 
 styles-select-lines-with-this-style = இந்தப் பாணியுள்ள வரிகளைத் தேர்ந்தெடு
-
-styles-copy-to-the-catalogue = பட்டியலுக்கு நகலெடு…
 
 # The style step's foot line: %1 the highlighted style, %2 the active Line's number, %3 the next Line's
 styles-enter-applies-to-line-and = Enter “{ $arg1 }”-ஐ வரி { $arg2 }-க்குப் பயன்படுத்தி வரி { $arg3 }-க்குச் செல்லும்.

@@ -87,6 +87,7 @@ pub mod shown_lines;
 pub mod slow_lines;
 mod status_actions;
 pub mod status_bar;
+pub mod style_drafts;
 pub mod style_preview;
 pub mod text_menu;
 pub mod theme_bridge;
@@ -351,6 +352,9 @@ pub use status_bar::{
     hide_status_items, install_status_bar, set_plugin_status_items, set_review_waiting,
     set_status_text, set_status_text_in, set_working_plugins, show_status_message,
     show_status_message_in, status_bar_in, status_bars, toggle_status_bar_item_visibility,
+};
+pub use style_drafts::{
+    StyleDraft, StyleDrafts, StyleDraftsChanged, style_drafts, with_style_drafts,
 };
 pub use text_menu::{
     TEXT_MENU_ROW, TextMenu, TextMenuAction, TextMenuCapabilities, TextMenuInput, TextMenuRow,

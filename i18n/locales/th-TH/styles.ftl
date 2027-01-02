@@ -102,6 +102,26 @@ styles-deleted-unused-styles =
        *[other] ลบสไตล์ที่ไม่ได้ใช้ { $count } รายการแล้ว
     }
 
+styles-deleted-style = ลบสไตล์ “{ $arg1 }” แล้ว
+
+styles-deleted-styles = ลบสไตล์ { $count } รายการแล้ว
+
+styles-used-by-lines =
+    { $count ->
+        [0] ไม่มีบรรทัดใดใช้อยู่
+       *[other] เคยใช้ใน { $count } บรรทัด
+    }
+
+styles-from-the-catalogue-named = จากแคตตาล็อก “{ $arg1 }”
+
+styles-delete-the-style = ลบสไตล์ “{ $arg1 }” หรือไม่
+
+styles-delete-the-styles = ลบสไตล์ { $count } รายการหรือไม่
+
+styles-this-can-t-be-undone = เลิกทำไม่ได้
+
+styles-changed-nothing-deleted = สไตล์เปลี่ยนแปลงขณะที่คำถามนี้เปิดอยู่ ไม่ได้ลบสิ่งใด
+
 styles-every-style-is-used-by = ทุกสไตล์กำลังถูกใช้งาน
 
 styles-undo-puts-them-back = สามารถเลิกทำได้
@@ -142,6 +162,8 @@ styles-its-styles-go-with-it =
 
 styles-a-style-needs-a-name = ป้อนชื่อสไตล์
 
+styles-enter-a-number = ป้อนตัวเลขสำหรับ “{ $arg1 }”
+
 styles-the-catalogue-already-has-a = แคตตาล็อกมีสไตล์ชื่อ “{ $arg1 }” อยู่แล้ว
 
 styles-this-file-already-has-a = ไฟล์นี้มีสไตล์ชื่อ “{ $arg1 }” อยู่แล้ว
@@ -175,6 +197,8 @@ styles-catalogue-styles = สไตล์ในแคตตาล็อก
 styles-styles-in-this-file = สไตล์ในไฟล์นี้
 
 styles-changes-not-applied = ไม่ได้นำการเปลี่ยนแปลงไปใช้
+
+styles-apply-or-revert-first = นำการเปลี่ยนแปลงของสไตล์นี้ไปใช้หรือย้อนกลับในตัวจัดการสไตล์ก่อน
 
 styles-duplicate = ทำสำเนา
 
@@ -379,6 +403,10 @@ styles-text = { $arg1 } ({ $arg2 })
 
 styles-copy-of = สำเนาของ { $arg1 }
 
+styles-duplicated-style = ทำสำเนาสไตล์ “{ $arg1 }” แล้ว
+
+styles-the-copy-is-named = สำเนาชื่อ “{ $arg1 }”
+
 styles-could-not-save-the-catalogue = บันทึกแคตตาล็อก “{ $arg1 }” ไม่ได้
 
 styles-could-not-delete-the-catalogue = ลบแคตตาล็อก “{ $arg1 }” ไม่ได้
@@ -426,8 +454,6 @@ styles-new-style-83e5cf73 = สไตล์ใหม่…
 styles-edit-style-478f8bcc = แก้ไขสไตล์…
 
 styles-select-lines-with-this-style = เลือกบรรทัดที่ใช้สไตล์นี้
-
-styles-copy-to-the-catalogue = คัดลอกไปยังแคตตาล็อก…
 
 # The style step's foot line: %1 the highlighted style, %2 the active Line's number, %3 the next Line's
 styles-enter-applies-to-line-and = Enter ใช้ “{ $arg1 }” กับบรรทัด { $arg2 } แล้วไปบรรทัด { $arg3 }

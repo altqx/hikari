@@ -86,6 +86,26 @@ styles-no-unused-styles = 没有未使用的样式
 
 styles-deleted-unused-styles = 已删除 { $count } 个未使用的样式
 
+styles-deleted-style = 已删除样式“{ $arg1 }”
+
+styles-deleted-styles = 已删除 { $count } 个样式
+
+styles-used-by-lines =
+    { $count ->
+        [0] 没有行使用过。
+       *[other] 曾有 { $count } 行使用。
+    }
+
+styles-from-the-catalogue-named = 来自样式库“{ $arg1 }”。
+
+styles-delete-the-style = 删除样式“{ $arg1 }”？
+
+styles-delete-the-styles = 删除 { $count } 个样式？
+
+styles-this-can-t-be-undone = 此操作无法撤销。
+
+styles-changed-nothing-deleted = 此询问打开期间样式发生了变化，未执行删除。
+
 styles-every-style-is-used-by = 所有样式都在使用中。
 
 styles-undo-puts-them-back = 此操作可以撤销。
@@ -122,6 +142,8 @@ styles-its-styles-go-with-it = 其中的 { $count } 个样式也会一并删除�
 
 styles-a-style-needs-a-name = 请输入样式名称。
 
+styles-enter-a-number = 请为“{ $arg1 }”输入数字。
+
 styles-the-catalogue-already-has-a = 样式库中已存在名为“{ $arg1 }”的样式。
 
 styles-this-file-already-has-a = 此文件中已存在名为“{ $arg1 }”的样式。
@@ -155,6 +177,8 @@ styles-catalogue-styles = 样式库中的样式
 styles-styles-in-this-file = 此文件中的样式
 
 styles-changes-not-applied = 更改未应用
+
+styles-apply-or-revert-first = 请先在样式管理器中应用或还原此样式的更改。
 
 styles-duplicate = 创建副本
 
@@ -339,6 +363,10 @@ styles-text = { $arg1 }（{ $arg2 }）
 
 styles-copy-of = { $arg1 } 的副本
 
+styles-duplicated-style = 已创建样式“{ $arg1 }”的副本
+
+styles-the-copy-is-named = 副本名为“{ $arg1 }”。
+
 styles-could-not-save-the-catalogue = 无法保存样式库“{ $arg1 }”。
 
 styles-could-not-delete-the-catalogue = 无法删除样式库“{ $arg1 }”。
@@ -382,8 +410,6 @@ styles-new-style-83e5cf73 = 新建样式…
 styles-edit-style-478f8bcc = 编辑样式…
 
 styles-select-lines-with-this-style = 选中所有使用此样式的行
-
-styles-copy-to-the-catalogue = 复制到样式库…
 
 # The style step's foot line: %1 the highlighted style, %2 the active Line's number, %3 the next Line's
 styles-enter-applies-to-line-and = 按 Enter 将“{ $arg1 }”应用到第 { $arg2 } 行并跳至第 { $arg3 } 行。

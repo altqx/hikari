@@ -106,6 +106,38 @@ styles-deleted-unused-styles =
        *[other] Usunięto { $count } nieużywanych stylów
     }
 
+styles-deleted-style = Usunięto styl „{ $arg1 }”
+
+styles-deleted-styles =
+    { $count ->
+        [one] Usunięto { $count } styl
+        [few] Usunięto { $count } style
+       *[other] Usunięto { $count } stylów
+    }
+
+styles-used-by-lines =
+    { $count ->
+        [0] Nie używała go żadna linijka.
+        [one] Używała go { $count } linijka.
+        [few] Używały go { $count } linijki.
+       *[other] Używało go { $count } linijek.
+    }
+
+styles-from-the-catalogue-named = Z katalogu „{ $arg1 }”.
+
+styles-delete-the-style = Usunąć styl „{ $arg1 }”?
+
+styles-delete-the-styles =
+    { $count ->
+        [one] Usunąć { $count } styl?
+        [few] Usunąć { $count } style?
+       *[other] Usunąć { $count } stylów?
+    }
+
+styles-this-can-t-be-undone = Tej operacji nie można cofnąć.
+
+styles-changed-nothing-deleted = Style zmieniły się, gdy to pytanie było otwarte. Nic nie usunięto.
+
 styles-every-style-is-used-by = Wszystkie style są używane.
 
 styles-undo-puts-them-back = Możesz to cofnąć.
@@ -147,6 +179,8 @@ styles-its-styles-go-with-it =
 
 styles-a-style-needs-a-name = Wpisz nazwę stylu.
 
+styles-enter-a-number = Wpisz liczbę w polu „{ $arg1 }”.
+
 styles-the-catalogue-already-has-a = Katalog ma już styl o nazwie „{ $arg1 }”.
 
 styles-this-file-already-has-a = Ten plik ma już styl o nazwie „{ $arg1 }”.
@@ -180,6 +214,8 @@ styles-catalogue-styles = Style katalogu
 styles-styles-in-this-file = Style w tym pliku
 
 styles-changes-not-applied = Nie zastosowano zmian
+
+styles-apply-or-revert-first = Najpierw zastosuj lub cofnij zmiany tego stylu w Menedżerze stylów.
 
 styles-duplicate = Duplikuj
 
@@ -389,6 +425,10 @@ styles-text = { $arg1 } ({ $arg2 })
 
 styles-copy-of = Kopia { $arg1 }
 
+styles-duplicated-style = Zduplikowano styl „{ $arg1 }”
+
+styles-the-copy-is-named = Kopia nosi nazwę „{ $arg1 }”.
+
 styles-could-not-save-the-catalogue = Nie udało się zapisać katalogu „{ $arg1 }”.
 
 styles-could-not-delete-the-catalogue = Nie udało się usunąć katalogu „{ $arg1 }”.
@@ -437,8 +477,6 @@ styles-new-style-83e5cf73 = Nowy styl…
 styles-edit-style-478f8bcc = Edytuj styl…
 
 styles-select-lines-with-this-style = Zaznacz linijki z tym stylem
-
-styles-copy-to-the-catalogue = Kopiuj do katalogu…
 
 # The style step's foot line: %1 the highlighted style, %2 the active Line's number, %3 the next Line's
 styles-enter-applies-to-line-and = Enter stosuje „{ $arg1 }” do linijki { $arg2 } i przechodzi do { $arg3 }.

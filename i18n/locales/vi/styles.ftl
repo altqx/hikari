@@ -86,6 +86,26 @@ styles-no-unused-styles = Không có kiểu chữ nào chưa dùng
 
 styles-deleted-unused-styles = Đã xoá { $count } kiểu chữ chưa dùng
 
+styles-deleted-style = Đã xoá kiểu chữ "{ $arg1 }"
+
+styles-deleted-styles = Đã xoá { $count } kiểu chữ
+
+styles-used-by-lines =
+    { $count ->
+        [0] Không có dòng nào đang dùng.
+       *[other] { $count } dòng đã dùng.
+    }
+
+styles-from-the-catalogue-named = Từ danh mục "{ $arg1 }".
+
+styles-delete-the-style = Xoá kiểu chữ "{ $arg1 }"?
+
+styles-delete-the-styles = Xoá { $count } kiểu chữ?
+
+styles-this-can-t-be-undone = Không thể hoàn tác.
+
+styles-changed-nothing-deleted = Danh sách kiểu chữ đã thay đổi khi câu hỏi này đang mở. Chưa có kiểu nào bị xoá.
+
 styles-every-style-is-used-by = Mọi kiểu chữ đều đang được sử dụng.
 
 styles-undo-puts-them-back = Bạn có thể hoàn tác thao tác này.
@@ -122,6 +142,8 @@ styles-its-styles-go-with-it = Toàn bộ { $count } kiểu chữ bên trong cũ
 
 styles-a-style-needs-a-name = Hãy nhập tên kiểu chữ.
 
+styles-enter-a-number = Hãy nhập một số cho "{ $arg1 }".
+
 styles-the-catalogue-already-has-a = Danh mục đã có kiểu chữ tên "{ $arg1 }".
 
 styles-this-file-already-has-a = Tệp này đã có kiểu chữ tên "{ $arg1 }".
@@ -155,6 +177,8 @@ styles-catalogue-styles = Kiểu chữ trong danh mục
 styles-styles-in-this-file = Kiểu chữ trong tệp này
 
 styles-changes-not-applied = Chưa áp dụng thay đổi
+
+styles-apply-or-revert-first = Trước tiên, hãy áp dụng hoặc hoàn nguyên thay đổi của kiểu chữ này trong Trình quản lý kiểu chữ.
 
 styles-duplicate = Nhân bản
 
@@ -338,6 +362,10 @@ styles-text = { $arg1 } ({ $arg2 })
 
 styles-copy-of = Bản sao của { $arg1 }
 
+styles-duplicated-style = Đã nhân bản kiểu chữ "{ $arg1 }"
+
+styles-the-copy-is-named = Bản sao có tên "{ $arg1 }".
+
 styles-could-not-save-the-catalogue = Không thể lưu danh mục "{ $arg1 }".
 
 styles-could-not-delete-the-catalogue = Không thể xoá danh mục "{ $arg1 }".
@@ -381,8 +409,6 @@ styles-new-style-83e5cf73 = Kiểu chữ mới…
 styles-edit-style-478f8bcc = Sửa kiểu chữ…
 
 styles-select-lines-with-this-style = Chọn các dòng dùng kiểu chữ này
-
-styles-copy-to-the-catalogue = Sao chép vào danh mục…
 
 styles-enter-applies-to-line-and = Enter áp dụng "{ $arg1 }" cho dòng { $arg2 } rồi chuyển sang dòng { $arg3 }.
 

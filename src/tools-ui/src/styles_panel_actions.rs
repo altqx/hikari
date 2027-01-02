@@ -2,16 +2,15 @@ use gpui::{
     AnyElement, App, Bounds, Context, Pixels, Point, SharedString, Window, div, prelude::*, px,
 };
 use hikari_dock::DockToolbarRoom;
-use hikari_shell::controls::ToolButton;
+use hikari_shell::controls::{Button, ToolButton};
 use hikari_shell::{
-    ContextMenuSpec, LineStep, LiteralMenuItem, MenuItem, active_theme, colour_to_rgba, measured,
-    select_only, show_context_menu,
+    ContextMenuSpec, LineStep, LiteralMenuItem, MenuItem, ToastLevel, active_theme, colour_to_rgba,
+    measured, select_only, show_context_menu,
 };
 use hikari_subtitle::LineId;
 
-use crate::style_manager_window::{
-    StyleManagerRequest, request_style_manager, style_manager_is_editing,
-};
+use crate::style_live::has_unapplied_changes;
+use crate::style_manager_window::{StyleManagerRequest, push_notice, request_style_manager};
 use crate::styles_panel::StylesPanelView;
 
 const TOOL_SIDE: f32 = 24.0;
@@ -81,7 +80,7 @@ impl StyleAction {
             Self::New => "styles-new-style-83e5cf73",
             Self::Edit => "styles-edit-style-478f8bcc",
             Self::Duplicate => "styles-duplicate",
-            Self::CopyToCatalogue => "styles-copy-to-the-catalogue",
+            Self::CopyToCatalogue => "styles-copy-to-catalogue",
             Self::Manager => "styles-style-manager",
             Self::Delete => "styles-delete",
         }
@@ -105,20 +104,45 @@ impl StyleAction {
 }
 
 impl StylesPanelView {
-    pub(crate) fn can_change(&self, cx: &App) -> bool {
-        self.available && !style_manager_is_editing(cx)
+    fn chosen_has_unapplied_changes(&self, cx: &App) -> bool {
+        self.chosen_row()
+            .zip(self.active_session(cx))
+            .is_some_and(|(row, session)| has_unapplied_changes(&session, row, cx))
+    }
+
+    pub(crate) fn delete_from_list(&mut self, cx: &mut Context<Self>) {
+        if self.can_delete(cx) {
+            self.remove_chosen(cx);
+        } else if self.chosen_row().is_some() {
+            let (title, reason) = (
+                self.t("styles-delete", cx),
+                self.t("styles-apply-or-revert-first", cx),
+            );
+            push_notice(ToastLevel::Warning, title, reason, cx);
+        }
+    }
+
+    fn can_delete(&self, cx: &App) -> bool {
+        self.chosen_row().is_some() && !self.chosen_has_unapplied_changes(cx)
+    }
+
+    pub(crate) fn new_style_button(&self, cx: &mut Context<Self>) -> Button {
+        let label = self.t(StyleAction::New.menu_label(), cx);
+        Button::new("stylesEmptyNew", label).on_click(cx.listener(|this, _, window, cx| {
+            this.run_action(StyleAction::New, window, cx);
+        }))
     }
 
     fn action_enabled(&self, action: StyleAction, cx: &App) -> bool {
         match action {
             StyleAction::Apply => self.can_apply(),
             StyleAction::SelectLines => self.chosen_row().is_some(),
-            StyleAction::New => self.can_change(cx),
+            StyleAction::New => self.available,
             StyleAction::Manager => true,
-            StyleAction::Edit
-            | StyleAction::Duplicate
-            | StyleAction::CopyToCatalogue
-            | StyleAction::Delete => self.chosen_row().is_some() && self.can_change(cx),
+            StyleAction::Edit | StyleAction::Duplicate | StyleAction::CopyToCatalogue => {
+                self.chosen_row().is_some()
+            }
+            StyleAction::Delete => self.can_delete(cx),
         }
     }
 
@@ -131,9 +155,9 @@ impl StylesPanelView {
             StyleAction::Apply => return self.apply_chosen(cx),
             StyleAction::SelectLines => return self.select_lines_with_chosen(cx),
             StyleAction::Delete => return self.remove_chosen(cx),
+            StyleAction::Duplicate => return self.duplicate_chosen(cx),
             StyleAction::New => Some(StyleManagerRequest::NewDocumentStyle),
             StyleAction::Edit => row.map(StyleManagerRequest::EditStyleAt),
-            StyleAction::Duplicate => row.map(StyleManagerRequest::DuplicateDocumentStyle),
             StyleAction::CopyToCatalogue => row.map(StyleManagerRequest::CopyStyleToCatalog),
             StyleAction::Manager => Some(StyleManagerRequest::ShowAt(row)),
         };
@@ -197,6 +221,12 @@ impl StylesPanelView {
                 let item = LiteralMenuItem::new(action.id(), self.t(action.menu_label(), cx))
                     .icon(action.icon())
                     .enabled(self.action_enabled(action, cx));
+                let item = match action {
+                    StyleAction::Delete if self.chosen_has_unapplied_changes(cx) => {
+                        item.tooltip(self.t("styles-apply-or-revert-first", cx))
+                    }
+                    _ => item,
+                };
                 MenuItem::from(if keys {
                     item.shortcut(action.key())
                 } else {
@@ -259,6 +289,9 @@ impl StylesPanelView {
             match action {
                 StyleAction::Apply => {
                     button.tip(self.t("styles-apply-to-the-selected-lines-a39d6fd1", cx))
+                }
+                StyleAction::Delete if self.chosen_has_unapplied_changes(cx) => {
+                    button.tip(self.t("styles-apply-or-revert-first", cx))
                 }
                 _ => button,
             }

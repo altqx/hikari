@@ -91,6 +91,16 @@ marks the data-loss or stopped-open errors, which the owner kept as toasts (erro
 | L47 | font_catalogs_controller.cpp:334 | For adding fonts to catalog, click "Manage" first… | warning | Font catalogs |
 | L48–L49 | font_catalogs_controller.cpp:387, 397 | Cannot load external font folder / file | warning | Font catalogs |
 
+Since [ADR 0042](../adr/0042-the-document-stays-in-reach.md) the Styles panel and the Style manager also post these:
+
+| When | Text | Kind | Title |
+| --- | --- | --- | --- |
+| A file's styles deleted | Used by %1 lines. | success, with Undo | Deleted the style “%1” / Deleted %1 styles |
+| A file's style duplicated | The copy is named “%1”. | success, with Undo | Duplicated the style “%1” |
+| Catalogue styles deleted | From the catalogue “%1”. | success, with Undo | Deleted the style “%1” / Deleted %1 styles |
+| Cloud styles deleted, or catalogue styles while toasts are off | Delete the style “%1”? This can’t be undone. | question | Delete |
+| The styles changed behind that question | The styles changed while this question was open. Nothing was deleted. | warning | Delete |
+
 Found on the way: the Style manager's message box kept "Status of deleted styles" as its title for later
 commit errors (A7); its errors are titled "New style" and "Save style" now. `font_catalogs_controller.cpp:393`
 says legacy logged "Cannot add external font file" silently, but the hook at application.cpp:814 logs it as a

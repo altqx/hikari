@@ -1,5 +1,5 @@
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -30,11 +30,12 @@ use hikari_settings_ui::{SubtitleRenderers, subtitle_renderers};
 use hikari_shell::{
     CommandAvailability, CommandError, CommandRegistry, DocumentSessionChanged,
     DocumentSessionEntity, GeneratedLinesChanged, GeneratedLinesStore, LogNoticeRequest,
-    LogSeverity, MediaSessionChanged, SettingsChanged, SettingsHandle, SlowLinesStore,
-    TriedLinesChanged, WindowDocumentChanged, WorkspaceHandle, active_shell_window,
-    document_on_video, document_on_video_without_makers, generated_lines, log_line,
-    maker_is_on_video, picture_shows_generated_lines, post_notice, shell_window_of,
+    LogSeverity, MediaSessionChanged, SettingsChanged, SettingsHandle, SlowLinesStore, StyleDrafts,
+    StyleDraftsChanged, TriedLinesChanged, WindowDocumentChanged, WorkspaceHandle,
+    active_shell_window, document_on_video, document_on_video_without_makers, generated_lines,
+    log_line, maker_is_on_video, picture_shows_generated_lines, post_notice, shell_window_of,
     show_status_message, tried_lines, typed_document, unseen_generated_sources, window_value,
+    with_style_drafts,
 };
 use hikari_subtitle::{AttachedFontSections, DocumentParts, LineFields, attached_fonts};
 use hikari_telemetry::FrameCounter;
@@ -64,6 +65,7 @@ use crate::window_media::{
 use crate::windows::video_fullscreen;
 
 pub const MAX_SUBTITLE_BYTES: u64 = 64 << 20;
+const STYLE_DRAFT_DELAY: Duration = Duration::from_millis(30);
 
 pub struct LiveVideoHandle(pub Arc<LiveVideoFrameSource>);
 
@@ -191,6 +193,7 @@ pub(crate) fn shown_script(id: DocumentId, session: &DocumentSession, cx: &App) 
     let unseen = unseen_generated_sources(id, cx);
     let mut typed = typed_document(session, cx);
     let has_generated = !is_trying && maker_is_on_video(id, cx);
+    with_style_drafts(id, &mut typed, cx);
     if let Some(view) = view.as_ref().filter(|_| has_generated) {
         typed = with_generated_lines(&typed, view, &unseen);
     }
@@ -294,6 +297,25 @@ fn sync_where_shown(document: DocumentId, cx: &mut App) {
     });
 }
 
+#[derive(Default)]
+struct StyleDraftsToShow(HashSet<DocumentId>);
+
+impl Global for StyleDraftsToShow {}
+
+fn show_style_drafts(document: DocumentId, cx: &mut App) {
+    if !cx.default_global::<StyleDraftsToShow>().0.insert(document) {
+        return;
+    }
+    cx.spawn(async move |cx| {
+        cx.background_executor().timer(STYLE_DRAFT_DELAY).await;
+        cx.update(|cx| {
+            cx.default_global::<StyleDraftsToShow>().0.remove(&document);
+            sync_where_shown(document, cx);
+        });
+    })
+    .detach();
+}
+
 fn follow_edits(
     session: Option<Entity<DocumentSessionEntity>>,
     cx: &mut App,
@@ -363,6 +385,10 @@ pub fn install_video_wiring(
     let tried = SlowLinesStore::global(cx);
     subscriptions.push(cx.subscribe(&tried, |_, event: &TriedLinesChanged, cx| {
         sync_where_shown(event.document, cx);
+    }));
+    let drafts = StyleDrafts::global(cx);
+    subscriptions.push(cx.subscribe(&drafts, |_, event: &StyleDraftsChanged, cx| {
+        show_style_drafts(event.document, cx);
     }));
     if let Some(workspace) = cx.try_global::<WorkspaceHandle>().map(|h| h.0.clone()) {
         subscriptions.push(
@@ -1788,6 +1814,48 @@ mod tests {
         });
         cx.run_until_parked();
         assert!(shown().contains("Hello") && !shown().contains("Typed"));
+    }
+
+    #[gpui::test]
+    fn a_style_being_edited_shows_on_its_own_video_while_live_editing_is_on(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(|cx| {
+            hikari_shell::install_shell_globals(cx);
+            let settings = cx.new(|_| {
+                hikari_shell::SettingsEntity::in_memory(hikari_settings::Defaults::default())
+            });
+            cx.set_global(SettingsHandle(settings.clone()));
+            let workspace = cx.new(|_| hikari_shell::WorkspaceEntity::new());
+            cx.set_global(WorkspaceHandle(workspace.clone()));
+            let open = |cx: &mut App| {
+                let document = DocumentSession::new_empty_ass().document().clone();
+                workspace.update(cx, |workspace, cx| workspace.create_unsaved(document, cx))
+            };
+            let (edited, other) = (open(cx), open(cx));
+            let shows_draft = |id, cx: &App| {
+                let session = workspace.read(cx).session(id, cx).expect("session");
+                let saved = encode_ass(session.document().parts(), SaveOptions::default());
+                assert!(!String::from_utf8_lossy(&saved).contains("Draft Font"));
+                String::from_utf8_lossy(&shown_script(id, session, cx)).contains("Draft Font")
+            };
+            let session = workspace.read(cx).session(edited, cx).expect("session");
+            let mut style = hikari_subtitle::decode_styles(session.document()).remove(0);
+            style.fontname = b"Draft Font".to_vec();
+            let editor = workspace.entity_id();
+            let drafts = vec![hikari_shell::StyleDraft { row: 0, style }];
+            StyleDrafts::global(cx).update(cx, |all, cx| {
+                all.publish(editor, Some((edited, drafts)), cx);
+            });
+
+            assert!(shows_draft(edited, cx) && !shows_draft(other, cx));
+            settings.update(cx, |settings, cx| {
+                settings
+                    .set(ids::VIDEO_DISABLE_LIVE_EDITING, true, cx)
+                    .expect("set");
+            });
+            assert!(!shows_draft(edited, cx));
+        });
     }
 
     #[gpui::test]

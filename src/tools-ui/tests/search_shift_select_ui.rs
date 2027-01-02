@@ -10,7 +10,10 @@ use common::{TestEnv, framed, open_ass_in_workspace, setup_env, temp_dir};
 use gpui::{App, AppContext as _, Context, TestAppContext, VisualTestContext};
 use hikari_document::{LineId, Selection};
 use hikari_settings::{SettingValue, WindowId, ids};
-use hikari_shell::{CommandAvailability, CommandRegistry, SearchHitsGlobal, WorkspaceHandle};
+use hikari_shell::{
+    CommandAvailability, CommandRegistry, SearchHitsGlobal, ShellPreferences, ToastHandle,
+    WorkspaceHandle, style_drafts,
+};
 use hikari_subtitle::StyleValues;
 use hikari_tools::find_replace::{
     FindAnswer, FindLines, FindReplaceSettings, FindScope, find_replace_options,
@@ -914,6 +917,97 @@ fn several_styles_change_together_and_keep_what_was_not_changed(cx: &mut TestApp
             assert_eq!(view.editor().draft.name, b"Sign", "the style that is left");
         });
     });
+}
+
+#[gpui::test]
+fn a_deleted_catalogue_style_comes_back_after_the_manager_closed(cx: &mut TestAppContext) {
+    let dir = temp_dir("style-catalogue-undo");
+    let env = cx.update(|cx| setup_env(cx, dir.join("styles")));
+    let cx = cx.add_empty_window();
+    cx.update(|window, cx| {
+        open_ass_in_workspace(&env.workspace, &dir, "a.ass", &two_style_script("48"), cx);
+        let manager = |cx: &mut App| cx.new(|cx| style_manager(dir.join("styles"), &env, cx));
+        let view = manager(cx);
+        view.update(cx, |view, cx| {
+            let copy_main = StyleStep::CopyAcross {
+                to: CopyTarget::Catalogue,
+                row: Some(0),
+            };
+            view.leave_for(copy_main, window, cx);
+            view.begin_edit(true, 0, cx).expect("Default");
+            view.delete_selected(true, window, cx);
+        });
+        assert_eq!(view.read(cx).store_styles(), ["Main"]);
+        drop(view);
+
+        let toasts = cx.global::<ToastHandle>().0.clone();
+        let notice = toasts.read(cx).toasts_in(WindowId(0)).last();
+        let undo = notice.and_then(|notice| notice.actions[0].action.clone());
+        undo.expect("an Undo button")(cx);
+        let view = manager(cx);
+        assert_eq!(view.read(cx).store_styles(), ["Default", "Main"]);
+
+        cx.global_mut::<ShellPreferences>().toasts_enabled = false;
+        view.update(cx, |view, cx| {
+            view.begin_edit(true, 0, cx).expect("Default");
+            view.delete_selected(true, window, cx);
+            let message = "nothing goes for good before the answer";
+            assert_eq!(view.store_styles(), ["Default", "Main"], "{message}");
+        });
+    });
+}
+
+#[gpui::test]
+fn styles_edited_together_are_drafts_only_while_the_manager_holds_them(cx: &mut TestAppContext) {
+    let dir = temp_dir("style-drafts");
+    let env = cx.update(|cx| setup_env(cx, dir.join("styles")));
+    let cx = cx.add_empty_window();
+    let script = two_style_script("48");
+    let file =
+        cx.update(|_, cx| open_ass_in_workspace(&env.workspace, &dir, "drafts.ass", &script, cx).0);
+    let drafts = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| {
+            let drafts = style_drafts(file, cx).iter();
+            let drafts = drafts.map(|d| (d.style.fontsize.clone(), d.style.shadow.clone()));
+            drafts.collect::<Vec<_>>()
+        })
+    };
+    let edited = [
+        (b"48".to_vec(), b"7".to_vec()),
+        (b"30".to_vec(), b"7".to_vec()),
+    ];
+    let both = StyleStep::Choose {
+        store: false,
+        rows: vec![0, 1],
+        name_focus: false,
+    };
+    let edit = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| {
+            let view = cx.new(|cx| style_manager(dir.join("own"), &env, cx));
+            view.update(cx, |view, cx| {
+                view.follow_active_document(window, cx);
+                view.leave_for(both.clone(), window, cx);
+                view.editor_mut().draft.shadow = b"7".to_vec();
+                cx.notify();
+            });
+            view
+        })
+    };
+
+    let view = edit(cx);
+    assert_eq!(drafts(cx), edited);
+    view.update_in(cx, |view, window, cx| {
+        view.leave_for(StyleStep::DeleteUnused, window, cx);
+        view.answer_unsaved(Some("discard"), window, cx);
+    });
+    assert_eq!(drafts(cx), []);
+    drop(view);
+
+    let view = edit(cx);
+    assert_eq!(drafts(cx).len(), 1, "Sign was unused");
+    cx.update(|_, _| drop(view));
+    cx.run_until_parked();
+    assert_eq!(drafts(cx), [], "closed");
 }
 
 #[gpui::test]

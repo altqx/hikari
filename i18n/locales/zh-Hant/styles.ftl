@@ -86,6 +86,26 @@ styles-no-unused-styles = 沒有未使用的樣式
 
 styles-deleted-unused-styles = 已刪除 { $count } 個未使用的樣式
 
+styles-deleted-style = 已刪除樣式「{ $arg1 }」
+
+styles-deleted-styles = 已刪除 { $count } 個樣式
+
+styles-used-by-lines =
+    { $count ->
+        [0] 沒有任何列使用。
+       *[other] 原有 { $count } 列使用。
+    }
+
+styles-from-the-catalogue-named = 來自目錄「{ $arg1 }」。
+
+styles-delete-the-style = 要刪除樣式「{ $arg1 }」嗎？
+
+styles-delete-the-styles = 要刪除 { $count } 個樣式嗎？
+
+styles-this-can-t-be-undone = 此操作無法復原。
+
+styles-changed-nothing-deleted = 此詢問開啟期間樣式已遭變更，因此未進行刪除。
+
 styles-every-style-is-used-by = 所有樣式皆有字幕列使用中。
 
 styles-undo-puts-them-back = 您隨時可以復原此操作。
@@ -122,6 +142,8 @@ styles-its-styles-go-with-it = 其中的 { $count } 個樣式也會一併刪除�
 
 styles-a-style-needs-a-name = 請輸入樣式名稱。
 
+styles-enter-a-number = 請為「{ $arg1 }」輸入數字。
+
 styles-the-catalogue-already-has-a = 此目錄中已有名為「{ $arg1 }」的樣式。
 
 styles-this-file-already-has-a = 此檔案中已有名為「{ $arg1 }」的樣式。
@@ -155,6 +177,8 @@ styles-catalogue-styles = 目錄樣式
 styles-styles-in-this-file = 此檔案中的樣式
 
 styles-changes-not-applied = 變更尚未套用
+
+styles-apply-or-revert-first = 請先在樣式管理員中套用或還原此樣式的變更。
 
 styles-duplicate = 建立副本
 
@@ -339,6 +363,10 @@ styles-text = { $arg1 }（{ $arg2 }）
 
 styles-copy-of = { $arg1 } 的副本
 
+styles-duplicated-style = 已建立樣式「{ $arg1 }」的副本
+
+styles-the-copy-is-named = 副本名稱為「{ $arg1 }」。
+
 styles-could-not-save-the-catalogue = 無法儲存目錄「{ $arg1 }」。
 
 styles-could-not-delete-the-catalogue = 無法刪除目錄「{ $arg1 }」。
@@ -382,8 +410,6 @@ styles-new-style-83e5cf73 = 新增樣式…
 styles-edit-style-478f8bcc = 編輯樣式…
 
 styles-select-lines-with-this-style = 選取使用此樣式的字幕列
-
-styles-copy-to-the-catalogue = 複製至目錄…
 
 # The style step's foot line: %1 the highlighted style, %2 the active Line's number, %3 the next Line's
 styles-enter-applies-to-line-and = 按 Enter 將「{ $arg1 }」套用至第 { $arg2 } 列並移至第 { $arg3 } 列。

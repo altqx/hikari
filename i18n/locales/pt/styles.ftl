@@ -106,6 +106,35 @@ styles-deleted-unused-styles =
        *[other] { $count } estilos sem uso excluídos
     }
 
+styles-deleted-style = Estilo "{ $arg1 }" excluído
+
+styles-deleted-styles =
+    { $count ->
+        [one] { $count } estilo excluído
+       *[other] { $count } estilos excluídos
+    }
+
+styles-used-by-lines =
+    { $count ->
+        [0] Nenhuma linha usava.
+        [one] { $count } linha usava.
+       *[other] { $count } linhas usavam.
+    }
+
+styles-from-the-catalogue-named = Do catálogo "{ $arg1 }".
+
+styles-delete-the-style = Excluir o estilo "{ $arg1 }"?
+
+styles-delete-the-styles =
+    { $count ->
+        [one] Excluir { $count } estilo?
+       *[other] Excluir { $count } estilos?
+    }
+
+styles-this-can-t-be-undone = Não é possível desfazer.
+
+styles-changed-nothing-deleted = Os estilos mudaram enquanto esta pergunta estava aberta. Nada foi excluído.
+
 styles-every-style-is-used-by = Todos os estilos estão em uso.
 
 styles-undo-puts-them-back = Você pode desfazer essa ação.
@@ -147,6 +176,8 @@ styles-its-styles-go-with-it =
 
 styles-a-style-needs-a-name = Digite um nome para o estilo.
 
+styles-enter-a-number = Digite um número em "{ $arg1 }".
+
 styles-the-catalogue-already-has-a = O catálogo já tem um estilo chamado "{ $arg1 }".
 
 styles-this-file-already-has-a = Este arquivo já tem um estilo chamado "{ $arg1 }".
@@ -180,6 +211,8 @@ styles-catalogue-styles = Estilos do catálogo
 styles-styles-in-this-file = Estilos neste arquivo
 
 styles-changes-not-applied = Alterações não aplicadas
+
+styles-apply-or-revert-first = Primeiro aplique ou reverta as alterações deste estilo no Gerenciador de estilos.
 
 styles-duplicate = Duplicar
 
@@ -389,6 +422,10 @@ styles-text = { $arg1 } ({ $arg2 })
 
 styles-copy-of = Cópia de { $arg1 }
 
+styles-duplicated-style = Estilo "{ $arg1 }" duplicado
+
+styles-the-copy-is-named = A cópia se chama "{ $arg1 }".
+
 styles-could-not-save-the-catalogue = Não foi possível salvar o catálogo "{ $arg1 }".
 
 styles-could-not-delete-the-catalogue = Não foi possível excluir o catálogo "{ $arg1 }".
@@ -437,8 +474,6 @@ styles-new-style-83e5cf73 = Novo estilo…
 styles-edit-style-478f8bcc = Editar estilo…
 
 styles-select-lines-with-this-style = Selecionar linhas com este estilo
-
-styles-copy-to-the-catalogue = Copiar para o catálogo…
 
 # The style step's foot line: %1 the highlighted style, %2 the active Line's number, %3 the next Line's
 styles-enter-applies-to-line-and = Enter aplica "{ $arg1 }" à linha { $arg2 } e avança para { $arg3 }.
