@@ -32,6 +32,10 @@ tabs-close-tabs-to-the-right = Đóng các thẻ bên phải
 
 tabs-close-all-tabs-78c4326d = Đóng tất cả thẻ
 
+tabs-reopen-closed-tab = Mở lại thẻ đã đóng
+
+tabs-closed-file-is-gone = “{ $name }” không còn trên đĩa nên không thể mở lại thẻ của tệp này.
+
 tabs-subtitle-comparison = So sánh phụ đề
 
 tabs-compare-by-times = So sánh theo thời gian

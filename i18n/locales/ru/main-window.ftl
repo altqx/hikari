@@ -840,6 +840,8 @@ main-window-open-subtitles = &Открыть субтитры…
 
 main-window-close-tab = &Закрыть вкладку
 
+main-window-reopen-closed-tab = О&ткрыть закрытую вкладку
+
 main-window-save-a-ll = Сохранить &всё
 
 main-window-save-translation = Сохранить &перевод…
@@ -1011,6 +1013,8 @@ main-window-load-the-last-session = Загружать последний сеа
 main-window-empties-the-editor-and-starts = Очищает редактор и создаёт новый документ
 
 main-window-closes-the-current-tab = Закрывает текущую вкладку
+
+main-window-opens-the-last-closed-tab = Снова открывает файл последней закрытой вкладки
 
 main-window-closes-this-window-s-tabs = Закрывает вкладки этого окна и его проект
 

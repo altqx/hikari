@@ -32,6 +32,10 @@ tabs-close-tabs-to-the-right = 右側のタブを閉じる
 
 tabs-close-all-tabs-78c4326d = すべてのタブを閉じる
 
+tabs-reopen-closed-tab = 閉じたタブを開き直す
+
+tabs-closed-file-is-gone = 「{ $name }」はディスクにもうないため、タブを開き直せません。
+
 tabs-subtitle-comparison = 字幕の比較
 
 tabs-compare-by-times = 時刻で比較

@@ -834,6 +834,8 @@ main-window-open-subtitles = &Abrir legendas…
 
 main-window-close-tab = &Fechar aba
 
+main-window-reopen-closed-tab = Rea&brir aba fechada
+
 main-window-save-a-ll = Salvar &tudo
 
 main-window-save-translation = Salvar &tradução…
@@ -1005,6 +1007,8 @@ main-window-load-the-last-session = Carregar a última sessão
 main-window-empties-the-editor-and-starts = Limpa o editor e inicia um novo documento
 
 main-window-closes-the-current-tab = Fecha a aba atual
+
+main-window-opens-the-last-closed-tab = Abre de novo o arquivo da última aba fechada
 
 main-window-closes-this-window-s-tabs = Fecha as abas desta janela e o projeto dela
 

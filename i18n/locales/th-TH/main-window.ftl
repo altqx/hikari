@@ -794,6 +794,8 @@ main-window-open-subtitles = &เปิดคำบรรยาย…
 
 main-window-close-tab = &ปิดแท็บ
 
+main-window-reopen-closed-tab = เปิดแท็บที่ปิดไปอีก&ครั้ง
+
 main-window-save-a-ll = บันทึก&ทั้งหมด
 
 main-window-save-translation = บันทึก&การแปล…
@@ -965,6 +967,8 @@ main-window-load-the-last-session = โหลดเซสชันล่าส�
 main-window-empties-the-editor-and-starts = ล้างตัวแก้ไขและเริ่มเอกสารใหม่
 
 main-window-closes-the-current-tab = ปิดแท็บปัจจุบัน
+
+main-window-opens-the-last-closed-tab = เปิดไฟล์ของแท็บที่ปิดล่าสุดอีกครั้ง
 
 main-window-closes-this-window-s-tabs = ปิดแท็บของหน้าต่างนี้และโปรเจกต์
 

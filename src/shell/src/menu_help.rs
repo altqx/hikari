@@ -422,6 +422,11 @@ const MENU_HELP: &[(&str, &str, &str)] = &[
         "",
     ),
     (
+        "GLOBAL_REOPEN_CLOSED_TAB",
+        "main-window-opens-the-last-closed-tab",
+        "",
+    ),
+    (
         "GLOBAL_REOPEN_WITH_ENCODING",
         "main-window-reads-the-file-again-in",
         "",

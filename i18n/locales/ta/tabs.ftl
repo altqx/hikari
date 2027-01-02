@@ -32,6 +32,10 @@ tabs-close-tabs-to-the-right = வலப்பக்கத் தாவல்க
 
 tabs-close-all-tabs-78c4326d = எல்லா தாவல்களையும் மூடு
 
+tabs-reopen-closed-tab = மூடிய தாவலை மீண்டும் திற
+
+tabs-closed-file-is-gone = “{ $name }” இப்போது வட்டில் இல்லை, எனவே அதன் தாவலை மீண்டும் திறக்க முடியாது.
+
 tabs-subtitle-comparison = வசன வரிகள் ஒப்பீடு
 
 tabs-compare-by-times = நேரப்படி ஒப்பிடு

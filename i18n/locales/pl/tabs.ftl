@@ -32,6 +32,10 @@ tabs-close-tabs-to-the-right = Zamknij zakładki po prawej
 
 tabs-close-all-tabs-78c4326d = Zamknij wszystkie zakładki
 
+tabs-reopen-closed-tab = Otwórz ponownie zamkniętą zakładkę
+
+tabs-closed-file-is-gone = Pliku „{ $name }” nie ma już na dysku, więc nie można ponownie otworzyć jego zakładki.
+
 tabs-subtitle-comparison = Porównanie napisów
 
 tabs-compare-by-times = Porównaj według czasów

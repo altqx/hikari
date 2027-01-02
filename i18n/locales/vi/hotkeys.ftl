@@ -930,6 +930,8 @@ hotkeys-resample-subtitles = Lấy mẫu lại độ phân giải…
 
 hotkeys-close-tab = Đóng thẻ
 
+hotkeys-reopen-closed-tab = Mở lại thẻ đã đóng
+
 hotkeys-go-to-next-frame = Đi tới khung hình tiếp theo
 
 hotkeys-open-audio = Mở âm thanh…

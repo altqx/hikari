@@ -930,6 +930,8 @@ hotkeys-resample-subtitles = 解像度のリサンプル…
 
 hotkeys-close-tab = タブを閉じる
 
+hotkeys-reopen-closed-tab = 閉じたタブを開き直す
+
 hotkeys-go-to-next-frame = 次のフレームへ移動
 
 hotkeys-open-audio = 音声を開く…

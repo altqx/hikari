@@ -929,6 +929,8 @@ hotkeys-resample-subtitles = Пересчитать разрешение суб�
 
 hotkeys-close-tab = Закрыть вкладку
 
+hotkeys-reopen-closed-tab = Открыть закрытую вкладку
+
 hotkeys-go-to-next-frame = Перейти к следующему кадру
 
 hotkeys-open-audio = Открыть аудио…

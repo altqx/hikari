@@ -794,6 +794,8 @@ main-window-open-subtitles = 開啟字幕(&O)…
 
 main-window-close-tab = 關閉分頁(&C)
 
+main-window-reopen-closed-tab = 重新開啟關閉的分頁(&P)
+
 main-window-save-a-ll = 全部儲存(&L)
 
 main-window-save-translation = 儲存譯文(&T)…
@@ -965,6 +967,8 @@ main-window-load-the-last-session = 載入上次工作階段
 main-window-empties-the-editor-and-starts = 清空編輯器並建立新文件
 
 main-window-closes-the-current-tab = 關閉目前分頁
+
+main-window-opens-the-last-closed-tab = 重新開啟上次關閉的分頁的檔案
 
 main-window-closes-this-window-s-tabs = 關閉此視窗的所有分頁與專案
 

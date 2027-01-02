@@ -794,6 +794,8 @@ main-window-open-subtitles = &Buka subtitel…
 
 main-window-close-tab = &Tutup tab
 
+main-window-reopen-closed-tab = Buka kemba&li tab tertutup
+
 main-window-save-a-ll = Simpan se&mua
 
 main-window-save-translation = Simpan &terjemahan…
@@ -965,6 +967,8 @@ main-window-load-the-last-session = Muat sesi terakhir
 main-window-empties-the-editor-and-starts = Mengosongkan penyunting dan memulai dokumen baru
 
 main-window-closes-the-current-tab = Menutup tab saat ini
+
+main-window-opens-the-last-closed-tab = Membuka lagi berkas dari tab yang terakhir ditutup
 
 main-window-closes-this-window-s-tabs = Menutup tab jendela ini beserta proyeknya
 

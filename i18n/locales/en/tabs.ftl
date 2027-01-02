@@ -32,6 +32,11 @@ tabs-close-tabs-to-the-right = Close tabs to the right
 
 tabs-close-all-tabs-78c4326d = Close all tabs
 
+tabs-reopen-closed-tab = Reopen closed tab
+
+# $name is a file name
+tabs-closed-file-is-gone = “{ $name }” isn’t on the disk any more, so its tab can’t be reopened.
+
 tabs-subtitle-comparison = Subtitle comparison
 
 tabs-compare-by-times = Compare by times

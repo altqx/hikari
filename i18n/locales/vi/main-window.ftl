@@ -808,6 +808,8 @@ main-window-open-subtitles = &Mở phụ đề…
 
 main-window-close-tab = Đóng &thẻ
 
+main-window-reopen-closed-tab = Mở lại thẻ &đã đóng
+
 main-window-save-a-ll = Lư&u tất cả
 
 main-window-save-translation = Lưu &bản dịch…
@@ -979,6 +981,8 @@ main-window-load-the-last-session = Tải phiên gần nhất
 main-window-empties-the-editor-and-starts = Làm trống trình chỉnh sửa và bắt đầu tài liệu mới
 
 main-window-closes-the-current-tab = Đóng thẻ hiện tại
+
+main-window-opens-the-last-closed-tab = Mở lại tệp của thẻ vừa đóng gần nhất
 
 main-window-closes-this-window-s-tabs = Đóng các thẻ và dự án của cửa sổ này
 

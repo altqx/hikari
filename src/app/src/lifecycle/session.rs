@@ -589,9 +589,7 @@ fn save_media(document: DocumentId, tab: &mut TabJson, unresolved: &[Unresolved]
 
 fn active_row(document: DocumentId, cx: &App) -> Option<usize> {
     let workspace = cx.try_global::<WorkspaceHandle>()?.0.read(cx);
-    let session = workspace.session(document, cx)?;
-    let active = session.selection().active?;
-    session.document().lines().position(|l| l.id == active)
+    workspace.active_row(document, cx)
 }
 
 fn reload_target(document: DocumentId, cx: &App) -> Option<ReloadTarget> {

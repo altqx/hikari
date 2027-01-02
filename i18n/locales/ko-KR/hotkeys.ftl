@@ -931,6 +931,8 @@ hotkeys-resample-subtitles = 자막 해상도 변경…
 
 hotkeys-close-tab = 탭 닫기
 
+hotkeys-reopen-closed-tab = 닫은 탭 다시 열기
+
 hotkeys-go-to-next-frame = 다음 프레임으로 이동
 
 hotkeys-open-audio = 소리 열기…

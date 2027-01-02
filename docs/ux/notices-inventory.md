@@ -69,7 +69,7 @@ The document stays in reach ([ADR 0042](../adr/0042-the-document-stays-in-reach.
 “Drivers are set up” box is a notice, a warning when something was left undone. Undoing a commit that isn't
 pushed and merging a branch no longer ask; their notice offers Undo. Moving a file to the trash from the
 Explorer no longer asks; a folder still does. Deleting an Agent thread keeps its question, because a deleted
-thread can't be put back exactly.
+thread can't be put back exactly. Reopen closed tab warns in a notice when the file is gone.
 
 ## B. Messages that pop the Log window up (49 call-site groups)
 

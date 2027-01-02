@@ -930,6 +930,8 @@ hotkeys-resample-subtitles = Resample subtitles…
 
 hotkeys-close-tab = Close tab
 
+hotkeys-reopen-closed-tab = Reopen closed tab
+
 hotkeys-go-to-next-frame = Go to next frame
 
 hotkeys-open-audio = Open audio…

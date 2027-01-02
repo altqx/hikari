@@ -930,6 +930,8 @@ hotkeys-resample-subtitles = Reamostrar resolução…
 
 hotkeys-close-tab = Fechar aba
 
+hotkeys-reopen-closed-tab = Reabrir aba fechada
+
 hotkeys-go-to-next-frame = Ir para o próximo quadro
 
 hotkeys-open-audio = Abrir áudio…

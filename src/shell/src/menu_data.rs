@@ -76,6 +76,7 @@ pub fn default_menu_bar() -> MenuBarModel {
                     "main-window-remove-subtitles-from-the-editor",
                 ),
                 MenuItem::command("GLOBAL_CLOSE_PAGE", "main-window-close-tab"),
+                MenuItem::command("GLOBAL_REOPEN_CLOSED_TAB", "main-window-reopen-closed-tab"),
                 MenuItem::command("GLOBAL_CLOSE_PROJECT", "main-window-close-pro-ject"),
                 MenuItem::Separator,
                 MenuItem::command("GLOBAL_SETTINGS", "main-window-setti-ngs"),

@@ -931,6 +931,8 @@ hotkeys-resample-subtitles = Przeskaluj napisy…
 
 hotkeys-close-tab = Zamknij zakładkę
 
+hotkeys-reopen-closed-tab = Otwórz ponownie zamkniętą zakładkę
+
 hotkeys-go-to-next-frame = Przejdź do następnej klatki
 
 hotkeys-open-audio = Otwórz audio…

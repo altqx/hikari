@@ -811,6 +811,8 @@ main-window-open-subtitles = 자막 열기…[&O]
 
 main-window-close-tab = 탭 닫기[&C]
 
+main-window-reopen-closed-tab = 닫은 탭 다시 열기[&P]
+
 main-window-save-a-ll = 모두 저장[&L]
 
 main-window-save-translation = 번역본 저장…[&T]
@@ -982,6 +984,8 @@ main-window-load-the-last-session = 마지막 세션 불러오기
 main-window-empties-the-editor-and-starts = 편집기를 비우고 새 문서를 시작합니다
 
 main-window-closes-the-current-tab = 현재 탭을 닫습니다
+
+main-window-opens-the-last-closed-tab = 마지막으로 닫은 탭의 파일을 다시 엽니다
 
 main-window-closes-this-window-s-tabs = 이 창의 탭과 프로젝트를 닫습니다
 

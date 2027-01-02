@@ -794,6 +794,8 @@ main-window-open-subtitles = 字幕を開く(&O)…
 
 main-window-close-tab = タブを閉じる(&C)
 
+main-window-reopen-closed-tab = 閉じたタブを開き直す(&P)
+
 main-window-save-a-ll = すべて保存(&L)
 
 main-window-save-translation = 訳文を保存(&T)…
@@ -965,6 +967,8 @@ main-window-load-the-last-session = 前回のセッションを読み込む
 main-window-empties-the-editor-and-starts = エディターを空にして新しいドキュメントを始めます
 
 main-window-closes-the-current-tab = 現在のタブを閉じます
+
+main-window-opens-the-last-closed-tab = 最後に閉じたタブのファイルをもう一度開きます
 
 main-window-closes-this-window-s-tabs = このウィンドウのタブとプロジェクトを閉じます
 

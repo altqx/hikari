@@ -843,6 +843,8 @@ main-window-open-subtitles = வசன வரிகளைத் திற… (&o
 
 main-window-close-tab = தாவலை மூடு (&c)
 
+main-window-reopen-closed-tab = மூடிய தாவலை மீண்டும் திற (&p)
+
 main-window-save-a-ll = அனைத்தையும் சேமி (&l)
 
 main-window-save-translation = மொழிபெயர்ப்பைச் சேமி… (&t)
@@ -1014,6 +1016,8 @@ main-window-load-the-last-session = கடைசி அமர்வை ஏற்
 main-window-empties-the-editor-and-starts = திருத்தியைக் காலியாக்கிப் புதிய ஆவணத்தைத் தொடங்குகிறது
 
 main-window-closes-the-current-tab = தற்போதைய தாவலை மூடுகிறது
+
+main-window-opens-the-last-closed-tab = கடைசியாக மூடிய தாவலின் கோப்பை மீண்டும் திறக்கிறது
 
 main-window-closes-this-window-s-tabs = இந்தச் சாளரத்தின் தாவல்களையும் அதன் திட்டப்பணியையும் மூடுகிறது
 
