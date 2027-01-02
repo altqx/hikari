@@ -1,7 +1,5 @@
 video-reset = Atur ulang
 
-video-ok = OK
-
 video-aspect-ratio-ba72cf54 = Rasio aspek
 
 video-taller = Lebih tinggi

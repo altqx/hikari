@@ -34,7 +34,8 @@ mod window_tools;
 
 pub use bar::VisualSubBar;
 pub use chrome::{
-    VisualPointerReadout, VisualStageOverlay, close_stage_popover, show_stage_popover,
+    VisualPointerReadout, VisualStageOverlay, close_stage_popover, has_stage_popover,
+    show_stage_popover,
 };
 pub use commands::register_commands;
 pub use controller::{

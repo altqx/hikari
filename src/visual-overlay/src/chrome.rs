@@ -1,8 +1,8 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyView, App, AppContext as _, Context, Entity, Global, IntoElement, Pixels, Point, Render,
-    SharedString, Subscription, Window, anchored, deferred, div, point, prelude::*, px,
+    AnyView, App, AppContext as _, Context, Entity, Global, IntoElement, Render, SharedString,
+    Subscription, Window, div, prelude::*, px,
 };
 use hikari_settings::WindowId;
 use hikari_shell::controls::body_text;
@@ -72,13 +72,18 @@ impl Render for VisualPointerReadout {
 }
 
 #[derive(Default)]
-struct StagePopover(Option<(WindowId, Point<Pixels>, AnyView)>);
+struct StagePopover(Option<(WindowId, AnyView)>);
 
 impl Global for StagePopover {}
 
-/// Shows `view` as qt-final's `Popover` under the window point `at`, over `shell`'s video stage.
-pub fn show_stage_popover(shell: WindowId, at: Point<Pixels>, view: AnyView, cx: &mut App) {
-    cx.set_global(StagePopover(Some((shell, at, view))));
+/// Draws `view`, which places itself as a `Popover`, over `shell`'s video stage.
+pub fn show_stage_popover(shell: WindowId, view: AnyView, cx: &mut App) {
+    cx.set_global(StagePopover(Some((shell, view))));
+}
+
+pub fn has_stage_popover(shell: WindowId, cx: &App) -> bool {
+    let shown = cx.try_global::<StagePopover>().and_then(|s| s.0.as_ref());
+    shown.is_some_and(|(of, _)| *of == shell)
 }
 
 /// Closes the popover [`show_stage_popover`] opened.
@@ -244,18 +249,10 @@ impl Render for VisualStageOverlay {
         }
         let mut root = div().absolute().inset_0();
         let popover = cx.try_global::<StagePopover>().and_then(|s| s.0.clone());
-        if let Some((shell, at, view)) = popover
+        if let Some((shell, view)) = popover
             && shell == self.tools.read(cx).shell()
         {
-            root = root.child(
-                deferred(
-                    anchored()
-                        .position(at + point(px(0.0), px(5.0)))
-                        .snap_to_window_with_margin(px(8.0))
-                        .child(view),
-                )
-                .with_priority(3),
-            );
+            root = root.child(view);
         }
         let shell = self.tools.read(cx).shell();
         let has_video = hikari_shell::media_session_in(shell, cx)

@@ -1,7 +1,5 @@
 video-reset = Đặt lại
 
-video-ok = OK
-
 video-aspect-ratio-ba72cf54 = Tỷ lệ khung hình
 
 video-taller = Cao hơn
