@@ -1,7 +1,5 @@
 video-reset = リセット
 
-video-ok = OK
-
 video-aspect-ratio-ba72cf54 = アスペクト比
 
 video-taller = 縦長

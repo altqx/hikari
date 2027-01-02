@@ -175,6 +175,34 @@ fn t_for(key: &str, value: impl Into<FluentValue<'static>>, cx: &App) -> SharedS
 }
 
 impl ExportDialogView {
+    pub(super) fn follow_styles(&mut self, cx: &mut Context<Self>) {
+        let Some(session) = self.target_session(cx) else {
+            return;
+        };
+        let mut rows = {
+            let session = session.read(cx);
+            let selected = &session.selection().selected;
+            rows_of(session.document(), selected, self.shown_lines.as_ref())
+        };
+        for row in &mut rows {
+            let mut before = self.srv3_rows.iter();
+            let before = before.find(|before| before.style_name == row.style_name);
+            if let Some(before) = before {
+                row.options.clone_from(&before.options);
+            }
+        }
+        let is_same_list = rows.len() == self.srv3_rows.len()
+            && rows.iter().zip(&self.srv3_rows).all(|(now, before)| {
+                now.style_name == before.style_name && now.has_shadow == before.has_shadow
+            });
+        if !is_same_list {
+            self.srv3_colours = Srv3Colours::default();
+            self.srv3_focus = rows.iter().map(|row| Srv3RowFocus::new(row, cx)).collect();
+        }
+        self.srv3_rows = rows;
+        self.styles_changed = false;
+    }
+
     pub(super) fn srv3_table(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let dir = program_direction(cx);
         let c = ControlColours::active(cx);

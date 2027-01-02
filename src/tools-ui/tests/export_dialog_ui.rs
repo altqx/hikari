@@ -797,3 +797,55 @@ sound
     assert!(dialog.read_with(cx, |d, _| d.show_problems_visible()));
     assert!(!unmade.exists());
 }
+
+#[gpui::test]
+fn an_export_keeps_to_its_document_as_it_was_when_it_started(cx: &mut TestAppContext) {
+    let dir = temp_dir("export-snapshot");
+    let target = dir.join("episode.srt");
+    fs::write(&target, "earlier").expect("write an earlier export");
+    let plain = K_SUBTITLES
+        .split("Comment:")
+        .next()
+        .expect("one line")
+        .replace("{\\i1}first{\\i0}", "first");
+    let (dialog, workspace, id) = cx.update(|cx| {
+        let env = setup_env(cx, dir.join("styles"));
+        let (id, _) = open_ass_in_workspace(&env.workspace, &dir, "episode.ass", &plain, cx);
+        let dialog = cx.new(|cx| export_dialog(&env, cx));
+        dialog.update(cx, |d, cx| {
+            assert!(d.open_for_active_document(cx));
+            d.choose("srt", target.to_string_lossy(), cx);
+        });
+        (dialog, env.workspace, id)
+    });
+    run(&dialog, cx);
+    cx.update(|cx| {
+        let session = workspace.read(cx).session_entity(id).expect("open");
+        session.update(cx, |session, cx| {
+            let line = session.document().lines().next().expect("a line").id;
+            session.edit_draft_text(line, b"changed since".to_vec(), cx);
+            assert!(session.commit_draft(cx));
+        });
+    });
+    answer(&dialog, "replace", cx);
+    let written = fs::read_to_string(&target).expect("read the export");
+    assert!(
+        written.contains("first") && !written.contains("changed"),
+        "{written}"
+    );
+    let is_open = |cx: &mut TestAppContext| dialog.read_with(cx, |d, _| d.is_visible());
+    assert!(!is_open(cx), "nothing was lost");
+
+    let other = dir.join("closed.srt");
+    dialog.update(cx, |d, cx| {
+        assert!(d.open_for_active_document(cx));
+        d.choose("srt", other.to_string_lossy(), cx);
+    });
+    cx.update(|cx| {
+        open_ass_in_workspace(&workspace, &dir, "other.ass", &plain, cx);
+        workspace.update(cx, |workspace, cx| workspace.close(id, cx));
+    });
+    assert!(!is_open(cx), "its document closed");
+    run(&dialog, cx);
+    assert!(!other.exists(), "another tab's lines were written");
+}

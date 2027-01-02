@@ -49,7 +49,7 @@ use super::in_place_view::EditQuestion;
 use super::languages::language_box_with_recent;
 use super::picks::{Choices, FilePicks, KeptIn, NotRemembered, PickedVideo};
 use super::presets::{NotSaved, PresetList};
-use super::queue::{self, NewJob};
+use super::queue::{self, HeldJob, NewJob};
 use super::recipe::{Exported, Part};
 use super::recipe_view::{exported_lines, file_names};
 use super::subset;
@@ -150,6 +150,7 @@ pub(super) enum Start {
         session: Option<WeakEntity<DocumentSessionEntity>>,
     },
     Job {
+        held: HeldJob,
         plan: Box<MuxPlan>,
         confined_to: Option<PathBuf>,
     },
@@ -195,6 +196,7 @@ pub(super) struct MuxWindow {
     left_out: LeftOut,
     pub(super) picks: Option<Box<FilePicks>>,
     job_confined_to: Option<PathBuf>,
+    held_job: Option<HeldJob>,
     to_import: Option<PathBuf>,
     pub(super) not_imported: Vec<NotImported>,
     pub(super) imported_from_elsewhere: Vec<PathBuf>,
@@ -232,6 +234,7 @@ pub(super) struct MuxWindow {
 impl MuxWindow {
     pub(super) fn open(script: Script, presets: PresetList, start: Start, cx: &mut App) {
         let mut job_confined_to = None;
+        let mut held_job = None;
         let (picks, video, to_import, taken, session) = match start {
             Start::File {
                 picks,
@@ -239,8 +242,13 @@ impl MuxWindow {
                 settings,
                 session,
             } => (picks, video, settings, None, session),
-            Start::Job { plan, confined_to } => {
+            Start::Job {
+                held,
+                plan,
+                confined_to,
+            } => {
                 job_confined_to = confined_to;
+                held_job = Some(held);
                 let video = plan.video_file().map(Path::to_path_buf);
                 (Ok(None), video, None, Some(plan), None)
             }
@@ -297,6 +305,7 @@ impl MuxWindow {
                 importing: Arc::default(),
                 picks,
                 job_confined_to,
+                held_job,
                 picks_unreadable,
                 picks_left_out: PicksLeftOut::default(),
                 picked_video,
@@ -1138,7 +1147,9 @@ impl MuxWindow {
         let problem = if let Err(why) = own {
             Some(why)
         } else {
-            let queued = queue::will_write(&plan, cx).into_iter().next();
+            let queued = queue::will_write(&plan, self.edited_job(), cx)
+                .into_iter()
+                .next();
             queued.map(|output| MuxError::OutputInQueue { file: output.file })
         };
         if problem.is_some() {
@@ -1188,7 +1199,7 @@ impl MuxWindow {
             }
             let outcome = outcome.await.unwrap_or(Err(MuxError::Crashed));
             let _ = this.update(cx, |this, cx| {
-                this.finish(outcome, agreed);
+                this.finish(outcome, agreed, cx);
                 cx.notify();
             });
         })
@@ -1224,7 +1235,7 @@ impl MuxWindow {
             cx.notify();
             return;
         }
-        let queued = queue::will_write(&plan, cx);
+        let queued = queue::will_write(&plan, self.edited_job(), cx);
         let is_agreed = |output: &QueuedOutput| replaces_outputs_of.contains(&output.job);
         let there = plan.existing_outputs();
         let is_new = !replaces.not_agreed(there.clone()).is_empty();
@@ -1250,6 +1261,7 @@ impl MuxWindow {
             replaces,
             replaces_outputs_of,
             confined_to: self.confined_to(),
+            edited: self.edited_job(),
         };
         let added = queue::add(job, cx);
         cx.spawn_in(window, async move |this, cx| {
@@ -1270,8 +1282,21 @@ impl MuxWindow {
         cx.notify();
     }
 
-    fn finish(&mut self, outcome: Result<MuxRunOutcome, MuxError>, mut agreed: MayReplace) {
+    fn edited_job(&self) -> Option<u64> {
+        self.held_job.as_ref().map(|held| held.id)
+    }
+
+    fn finish(
+        &mut self,
+        outcome: Result<MuxRunOutcome, MuxError>,
+        mut agreed: MayReplace,
+        cx: &mut App,
+    ) {
         self.seen_output.replace(None);
+        let is_made = matches!(&outcome, Ok(outcome) if outcome.state() != MuxJobState::Failed);
+        if let Some(held) = self.held_job.take_if(|_| is_made) {
+            held.remove(cx);
+        }
         self.stage = match outcome {
             Ok(outcome) => Stage::Finished(Box::new(outcome)),
             Err(MuxError::OutputExists { files }) => {

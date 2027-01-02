@@ -58,6 +58,10 @@ its result in a toast titled "Import legacy hotkeys": info with how many binding
 skipped (the skipped ones, with their keys, under Details), an error when the file cannot be read. The AUR
 notice (UpdateAurNotice.qml) is gone: an AUR install's release opens the update window (PU7-aur-command).
 
+Written files tell it in a toast since 2027-01: Export as, when nothing was lost, with **Show the file**, and
+Attachments' Extract, with the count and **Show the folder**. Extract's question about a file that exists
+offers Replace, Replace all (when more files are waiting) and Skip.
+
 ## B. Messages that pop the Log window up (49 call-site groups)
 
 Each is a toast with the severity below, titled with the command, and a Log entry; the text is unchanged. ★

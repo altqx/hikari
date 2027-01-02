@@ -1,7 +1,5 @@
 video-reset = 重置
 
-video-ok = 确定
-
 video-aspect-ratio-ba72cf54 = 宽高比
 
 video-taller = 更高

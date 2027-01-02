@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -27,6 +27,8 @@ use hikari_shell::{
 };
 use hikari_theme::ui_font::{TypeRole, UiFont, UiFontStyled as _};
 use serde_json::json;
+
+use crate::file_notice::post_file_notice;
 
 pub const ATTACHMENTS_COMMAND_ID: &str = "GLOBAL_OPEN_ATTACHMENTS";
 
@@ -71,6 +73,39 @@ struct Extraction {
     name: String,
     target: Option<PathBuf>,
     may_replace: bool,
+}
+
+impl Extraction {
+    fn would_replace(&self) -> bool {
+        self.target.as_deref().is_some_and(Path::exists)
+    }
+}
+
+struct Extracting {
+    document: DocumentId,
+    queue: Vec<Extraction>,
+    replaces_all: bool,
+    written: Vec<PathBuf>,
+    failed: Vec<String>,
+}
+
+impl Extracting {
+    fn new(document: DocumentId, queue: Vec<Extraction>) -> Self {
+        Self {
+            document,
+            queue,
+            replaces_all: false,
+            written: Vec::new(),
+            failed: Vec::new(),
+        }
+    }
+
+    fn note(&mut self, extraction: Extraction, outcome: ExtractOutcome) {
+        match (outcome, extraction.target) {
+            (ExtractOutcome::Written, Some(file)) => self.written.push(file),
+            _ => self.failed.push(extraction.name),
+        }
+    }
 }
 
 fn tr(cx: &App, id: &str) -> String {
@@ -529,7 +564,7 @@ impl AttachmentsWindow {
                                 may_replace: system_dialog_asked,
                             }];
                             this.update(cx, |this, cx| {
-                                this.extract_all(document, queue, Vec::new(), cx);
+                                this.extract_all(Extracting::new(document, queue), cx);
                             })
                             .ok();
                         }
@@ -571,7 +606,7 @@ impl AttachmentsWindow {
                             })
                             .collect();
                         this.update(cx, |this, cx| {
-                            this.extract_all(document, queue, Vec::new(), cx);
+                            this.extract_all(Extracting::new(document, queue), cx);
                         })
                         .ok();
                     }),
@@ -602,31 +637,32 @@ impl AttachmentsWindow {
         }
     }
 
-    fn extract_all(
-        &mut self,
-        document: DocumentId,
-        mut queue: Vec<Extraction>,
-        mut failed: Vec<String>,
-        cx: &mut Context<Self>,
-    ) {
-        while !queue.is_empty() {
-            let next = queue.remove(0);
-            match Self::write(document, &next, next.may_replace, cx) {
-                ExtractOutcome::Written => {}
-                ExtractOutcome::Failed => failed.push(next.name),
-                ExtractOutcome::Exists => {
-                    self.ask_replace(document, next, queue, failed, cx);
-                    return;
-                }
+    fn extract_all(&mut self, mut extracting: Extracting, cx: &mut Context<Self>) {
+        while !extracting.queue.is_empty() {
+            let next = extracting.queue.remove(0);
+            let replace = next.may_replace || extracting.replaces_all;
+            match Self::write(extracting.document, &next, replace, cx) {
+                ExtractOutcome::Exists => return self.ask_replace(next, extracting, cx),
+                outcome => extracting.note(next, outcome),
             }
         }
-        if failed.is_empty() {
+        if let Some(first) = extracting.written.first() {
+            let mut count = FluentArgs::new();
+            count.set("count", FluentValue::from(extracting.written.len() as i64));
+            let i18n = cx.global::<I18nHandle>().0.read(cx);
+            let text = i18n.runtime().format("attachments-extracted", &count);
+            let title = tr(cx, "attachments-attachments-67eef1e3");
+            let button = "attachments-show-the-folder";
+            post_file_notice(title, text, button, first.clone(), cx);
+        }
+        if extracting.failed.is_empty() {
             return;
         }
-        let names: Vec<String> = failed.iter().map(|name| format!("“{name}”")).collect();
+        let names = extracting.failed.iter().map(|name| format!("“{name}”"));
+        let names = names.collect::<Vec<_>>().join(", ");
         let spec = MessageBoxSpec {
             title: tr(cx, "attachments-extract-50747070"),
-            text: tr_args(cx, "attachments-could-not-write", &[&names.join(", ")]),
+            text: tr_args(cx, "attachments-could-not-write", &[&names]),
             severity: NoticeSeverity::Error,
             ..Default::default()
         };
@@ -635,10 +671,8 @@ impl AttachmentsWindow {
 
     fn ask_replace(
         &mut self,
-        document: DocumentId,
         next: Extraction,
-        queue: Vec<Extraction>,
-        mut failed: Vec<String>,
+        mut extracting: Extracting,
         cx: &mut Context<Self>,
     ) {
         let file = next
@@ -648,33 +682,39 @@ impl AttachmentsWindow {
             .unwrap_or_default()
             .to_string_lossy()
             .into_owned();
+        let choice = |id: &str, label: &str, role, is_default| {
+            MessageChoice::new(id, tr(cx, label), role, is_default)
+        };
+        let replace = choice(
+            "replace",
+            "attachments-replace",
+            MessageChoiceRole::Destructive,
+            false,
+        );
+        let others_exist = extracting.queue.iter().any(Extraction::would_replace);
+        let replace_all = others_exist.then(|| {
+            let role = MessageChoiceRole::Destructive;
+            choice("replaceAll", "attachments-replace-all", role, false)
+        });
+        let skip = choice("skip", "attachments-skip", MessageChoiceRole::Reject, true);
         let spec = MessageBoxSpec {
             title: tr(cx, "attachments-extract-50747070"),
             text: tr_args(cx, "attachments-already-exists-replace-it", &[&file]),
             severity: NoticeSeverity::Warning,
-            choices: vec![
-                MessageChoice::new(
-                    "replace",
-                    tr(cx, "attachments-replace"),
-                    MessageChoiceRole::Destructive,
-                    false,
-                ),
-                MessageChoice::new(
-                    "cancel",
-                    tr(cx, "attachments-cancel"),
-                    MessageChoiceRole::Reject,
-                    true,
-                ),
-            ],
+            choices: [replace]
+                .into_iter()
+                .chain(replace_all)
+                .chain([skip])
+                .collect(),
             ..Default::default()
         };
         self.ask(spec, cx, move |this, choice, cx| {
-            if choice == "replace"
-                && Self::write(document, &next, true, cx) != ExtractOutcome::Written
-            {
-                failed.push(next.name);
+            extracting.replaces_all = choice == "replaceAll";
+            if extracting.replaces_all || choice == "replace" {
+                let outcome = Self::write(extracting.document, &next, true, cx);
+                extracting.note(next, outcome);
             }
-            this.extract_all(document, queue, failed, cx);
+            this.extract_all(extracting, cx);
         });
     }
 
@@ -954,6 +994,58 @@ mod tests {
         cx.run_until_parked();
         assert!(closed.upgrade().is_none());
         assert!(kept.upgrade().is_some());
+    }
+
+    #[gpui::test]
+    fn replace_all_answers_for_the_files_left_and_skip_for_one(cx: &mut TestAppContext) {
+        let folder = std::env::temp_dir().join(format!("hk-extract-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).expect("folder");
+        let names = ["a.png", "b.png", "c.png"];
+        for name in names {
+            std::fs::write(folder.join(name), "earlier").expect("write");
+        }
+        let view = cx.update(|cx| {
+            let i18n = cx.new(|_| I18nEntity::bundled());
+            cx.set_global(I18nHandle(i18n));
+            let workspace = cx.new(|_| WorkspaceEntity::new());
+            cx.set_global(WorkspaceHandle(workspace.clone()));
+            let document = workspace.update(cx, |workspace, cx| workspace.create_new(cx));
+            let session = AttachmentsWindow::session_of(document, cx).expect("open");
+            let files = names.map(|name| AttachmentFile {
+                name: name.to_owned(),
+                bytes: b"image".to_vec(),
+            });
+            session.update(cx, |session, cx| {
+                session.update_session(cx, |session| {
+                    attach_loaded_files(session, AttachmentKind::Graphic, &files, false)
+                })
+            });
+            let queue = names.iter().enumerate().map(|(row, name)| Extraction {
+                row,
+                name: (*name).to_owned(),
+                target: Some(folder.join(name)),
+                may_replace: false,
+            });
+            let extracting = Extracting::new(document, queue.collect());
+            let view = cx.new(|cx| AttachmentsWindow::new(WindowId(0), cx));
+            view.update(cx, |view, cx| view.extract_all(extracting, cx));
+            view
+        });
+        let answer = |choice: &str, cx: &mut TestAppContext| {
+            view.update(cx, |view, cx| {
+                let question = view.messages.read(cx).box_view().clone();
+                question.update(cx, |question, cx| assert!(question.choose(choice, cx)));
+            });
+            cx.run_until_parked();
+        };
+        answer("skip", cx);
+        answer("replaceAll", cx);
+        let now = names.map(|name| std::fs::read(folder.join(name)).expect("read"));
+        std::fs::remove_dir_all(&folder).expect("clean up");
+        assert_eq!(
+            now,
+            [b"earlier".to_vec(), b"image".to_vec(), b"image".to_vec()]
+        );
     }
 
     #[test]

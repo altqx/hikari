@@ -26,9 +26,17 @@ attachments-extract-50747070 = Trích xuất
 
 attachments-could-not-write = Không thể ghi { $arg1 }.
 
+attachments-extracted = Đã trích xuất { $count } tệp đính kèm
+
+attachments-show-the-folder = Hiện thư mục
+
 attachments-already-exists-replace-it = "{ $arg1 }" đã tồn tại. Thay thế tệp này?
 
 attachments-replace = Thay thế
+
+attachments-replace-all = Thay thế tất cả
+
+attachments-skip = Bỏ qua
 
 attachments-name = Tên
 

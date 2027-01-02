@@ -1,7 +1,5 @@
 video-reset = மீட்டமை
 
-video-ok = சரி
-
 video-aspect-ratio-ba72cf54 = தோற்ற விகிதம்
 
 video-taller = உயரமானது

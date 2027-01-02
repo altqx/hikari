@@ -19,7 +19,7 @@ One row, 34 high, under the seek bar. Left to right:
 4. The frame, in `muted` monospace ("frame 5146 / 15116").
 5. At the trailing end: **the zoom readout**, then volume and its slider.
 
-The buttons are 24 × 24 tool buttons, icon only, with their names on hover. The row stays minimal (Q611): previous/next line, loop the line, playback speed and aspect ratio aren't added.
+The buttons are 24 × 24 tool buttons, icon only, with their names on hover. The row stays minimal (Q611): previous/next line, loop the line, playback speed and aspect ratio aren't added. **Change aspect ratio…** opens one popover from the Video menu, its shortcut and the video's context menu: under the video, or under the pointer from the context menu. The video follows the slider; Esc puts the ratio back, and Enter or a press outside keeps it.
 
 The log-like readout line above today's row goes ("00:01:02,750; 1506; 0; 0 ms, -3580 ms", `VideoController::times`). Its parts move:
 

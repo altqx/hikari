@@ -17,11 +17,14 @@ use hikari_fonts::PickerResolution;
 use hikari_i18n::FluentArgs;
 use hikari_override_tags::{TokenKind, tokenize};
 use hikari_shell::{
-    AppDialog, DialogContent, DialogWindowSpec, DocumentSessionEntity, EditboxSelection,
-    I18nEntity, I18nHandle, LayoutDirection, LocaleChanged, LocaleDirectionExt as _, Modality,
-    WorkspaceEntity,
-    controls::{Button, ControlColours, FieldLook, ToolButton, field_frame, icon_element, rgba},
-    dialog_body, dialog_window_handle, show_dialog_window, with_text_menu,
+    AppDialog, DialogContent, DialogWindowSpec, DocumentSessionChanged, DocumentSessionEntity,
+    EditboxSelection, I18nEntity, I18nHandle, LayoutDirection, LocaleChanged,
+    LocaleDirectionExt as _, WorkspaceEntity,
+    controls::{
+        Button, ControlColours, FieldLook, FooterRole, ToolButton, field_frame, footer_buttons,
+        icon_element, rgba,
+    },
+    dialog_body, dialog_window_handle, editbox_selection, show_dialog_window, with_text_menu,
 };
 use hikari_subtitle::{StyleValues, SubtitleFormat};
 
@@ -48,7 +51,10 @@ pub struct FontPickerState {
     i18n: Option<Entity<I18nEntity>>,
     target_session: Option<Entity<DocumentSessionEntity>>,
     target_line: Option<LineId>,
-    original_line_text: Vec<u8>,
+    text_last_seen: Vec<u8>,
+    has_drafted: bool,
+    is_following: bool,
+    target_change: u64,
     had_draft_before: bool,
     original_draft_text: Option<Vec<u8>>,
     original_editor_text: EditorText,
@@ -66,7 +72,8 @@ pub struct FontPickerState {
     chosen_catalog: String,
     resolve_request: u64,
     resolution: Option<PickerResolution>,
-    _sub: Subscription,
+    session_sub: Option<Subscription>,
+    _subs: Vec<Subscription>,
 }
 
 impl FontPickerState {
@@ -76,7 +83,7 @@ impl FontPickerState {
         i18n: Option<Entity<I18nEntity>>,
         cx: &mut Context<Self>,
     ) -> Self {
-        let sub = cx.subscribe(
+        let mut subs = vec![cx.subscribe(
             &catalogs,
             |this, catalogs, event: &FontCatalogsEvent, cx| match event {
                 FontCatalogsEvent::FontsChanged(_) => {
@@ -105,7 +112,10 @@ impl FontPickerState {
                 }
                 _ => {}
             },
-        );
+        )];
+        if let Some(workspace) = &workspace {
+            subs.push(cx.observe(workspace, |this, _, cx| this.follow_active_line(cx)));
+        }
 
         Self {
             visible: false,
@@ -114,7 +124,10 @@ impl FontPickerState {
             i18n,
             target_session: None,
             target_line: None,
-            original_line_text: Vec::new(),
+            text_last_seen: Vec::new(),
+            has_drafted: false,
+            is_following: false,
+            target_change: 0,
             had_draft_before: false,
             original_draft_text: None,
             original_editor_text: EditorText::default(),
@@ -132,7 +145,8 @@ impl FontPickerState {
             chosen_catalog: String::new(),
             resolve_request: 0,
             resolution: None,
-            _sub: sub,
+            session_sub: None,
+            _subs: subs,
         }
     }
 
@@ -229,11 +243,7 @@ impl FontPickerState {
         selection_in_display: bool,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Some(session_entity) = self
-            .workspace
-            .as_ref()
-            .and_then(|ws| ws.read(cx).active_session_entity())
-        else {
+        let Some(session_entity) = self.active_session(cx) else {
             return false;
         };
         self.open_for_session(
@@ -322,9 +332,15 @@ impl FontPickerState {
 
         let (sample_source, sample_text) = extract_sample_text(&raw_str, sel_a, sel_b);
 
+        self.session_sub = Some(cx.subscribe(
+            &session_entity,
+            |this, _, _: &DocumentSessionChanged, cx| this.follow_active_line(cx),
+        ));
         self.target_session = Some(session_entity);
         self.target_line = Some(line_id);
-        self.original_line_text = raw_bytes;
+        self.target_change += 1;
+        self.text_last_seen = raw_bytes;
+        self.has_drafted = false;
         self.had_draft_before = had_draft;
         self.original_draft_text = orig_draft;
         self.original_editor_text = editor_text;
@@ -378,7 +394,11 @@ impl FontPickerState {
     }
 
     pub fn set_size(&mut self, size: impl Into<String>, cx: &mut Context<Self>) {
-        self.current_values.size = to_utf16(&size.into());
+        let size = to_utf16(&size.into());
+        if size == self.current_values.size {
+            return;
+        }
+        self.current_values.size = size;
         self.apply_live_draft(cx);
     }
 
@@ -407,20 +427,82 @@ impl FontPickerState {
     }
 
     pub fn accept(&mut self, cx: &mut Context<Self>) {
-        if !self.visible {
-            return;
-        }
+        self.let_go(cx);
+    }
+
+    fn let_go(&mut self, cx: &mut Context<Self>) {
         self.visible = false;
         self.target_session = None;
         self.target_line = None;
+        self.session_sub = None;
         cx.notify();
+    }
+
+    pub fn target_change(&self) -> u64 {
+        self.target_change
+    }
+
+    fn line_is_as_left(&self, session: &DocumentSessionEntity) -> bool {
+        let Some(line) = self.target_line else {
+            return false;
+        };
+        let draft = session
+            .draft_text()
+            .filter(|_| session.draft_line() == Some(line));
+        let text = draft.or_else(|| Some(session.document().line(line)?.text.as_slice()));
+        text == Some(self.text_last_seen.as_slice())
+    }
+
+    fn follow_active_line(&mut self, cx: &mut Context<Self>) {
+        if !self.visible || self.is_following {
+            return;
+        }
+        let active = self.active_session(cx);
+        let is_here = active.as_ref() == self.target_session.as_ref()
+            && active.as_ref().is_some_and(|session| {
+                let session = session.read(cx);
+                session.selection().active == self.target_line && self.line_is_as_left(session)
+            });
+        if is_here {
+            return;
+        }
+        self.is_following = true;
+        let this = cx.weak_entity();
+        cx.defer(move |cx| {
+            let selection = editbox_selection(cx).unwrap_or_default();
+            let _ = this.update(cx, |this, cx| {
+                this.is_following = false;
+                let has_line = this.visible
+                    && this.open_for_active(
+                        selection.start_utf16,
+                        selection.end_utf16,
+                        selection.tags_hidden,
+                        cx,
+                    );
+                if !has_line {
+                    this.let_go(cx);
+                    close_font_picker(cx);
+                }
+            });
+        });
+    }
+
+    fn active_session(&self, cx: &App) -> Option<Entity<DocumentSessionEntity>> {
+        self.workspace.as_ref()?.read(cx).active_session_entity()
     }
 
     pub fn cancel(&mut self, cx: &mut Context<Self>) {
         if !self.visible {
             return;
         }
-        if let Some(session_entity) = self.target_session.take() {
+        let session = self.target_session.take();
+        let is_ours = |session: &Entity<DocumentSessionEntity>| {
+            let session = session.read(cx);
+            self.has_drafted
+                && session.draft_line() == self.target_line
+                && self.line_is_as_left(session)
+        };
+        if let Some(session_entity) = session.filter(is_ours) {
             if self.had_draft_before {
                 if let (Some(line_id), Some(orig)) =
                     (self.target_line, self.original_draft_text.clone())
@@ -435,9 +517,7 @@ impl FontPickerState {
                 });
             }
         }
-        self.target_line = None;
-        self.visible = false;
-        cx.notify();
+        self.let_go(cx);
     }
 
     fn apply_live_draft(&mut self, cx: &mut Context<Self>) {
@@ -460,6 +540,8 @@ impl FontPickerState {
             self.caret_position,
         );
         let updated = to_utf8(&result.state.text).into_bytes();
+        self.text_last_seen.clone_from(&updated);
+        self.has_drafted = true;
         session_entity.update(cx, |session, cx| {
             session.edit_draft_text(line_id, updated, cx);
         });
@@ -558,6 +640,7 @@ pub struct FontPickerView {
     characters: Entity<InputState>,
     list_scroll: UniformListScrollHandle,
     popup: Option<PickerPopup>,
+    shown_target: u64,
     _subs: Vec<Subscription>,
 }
 
@@ -572,10 +655,14 @@ impl FontPickerView {
         let search =
             cx.new(|cx| InputState::new(window, cx).placeholder(tr("fonts-search-fonts", cx)));
         let size_text = state.read(cx).size_text();
+        let shown_target = state.read(cx).target_change();
         let size = cx.new(|cx| InputState::new(window, cx).default_value(size_text));
         let characters = cx.new(|cx| InputState::new(window, cx));
         let mut subs = vec![
-            cx.observe(&state, |_, _, cx| cx.notify()),
+            cx.observe_in(&state, window, |this, _, window, cx| {
+                this.show_new_target(window, cx);
+                cx.notify();
+            }),
             cx.subscribe_in(&search, window, |this, input, event: &InputEvent, _, cx| {
                 if matches!(event, InputEvent::Change) {
                     let text = input.read(cx).value().to_string();
@@ -630,10 +717,26 @@ impl FontPickerView {
             characters,
             list_scroll: UniformListScrollHandle::new(),
             popup: None,
+            shown_target,
             _subs: subs,
         };
         view.show_family(cx);
         view
+    }
+
+    fn show_new_target(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let state = self.state.read(cx);
+        let target = state.target_change();
+        if self.shown_target == target {
+            return;
+        }
+        self.shown_target = target;
+        let size = state.size_text();
+        if self.size.read(cx).value().as_ref() != size {
+            self.size
+                .update(cx, |field, cx| field.set_value(size, window, cx));
+        }
+        self.show_family(cx);
     }
 
     fn family_index(&self, shown: &[String], cx: &App) -> Option<usize> {
@@ -1374,18 +1477,24 @@ impl DialogContent for FontPickerView {
     }
 
     fn buttons(&mut self, _: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        vec![
-            Button::new("font-picker-ok", crate::collector_view::tr(cx, "fonts-ok"))
-                .primary()
-                .on_click(cx.listener(|this, _, _, cx| this.accept(cx)))
-                .into_any_element(),
-            Button::new(
-                "font-picker-cancel",
-                crate::collector_view::tr(cx, "fonts-cancel"),
-            )
-            .on_click(cx.listener(|this, _, _, cx| this.reject(cx)))
-            .into_any_element(),
-        ]
+        let ok = Button::new("font-picker-ok", crate::collector_view::tr(cx, "fonts-ok"))
+            .primary()
+            .on_click(cx.listener(|this, _, _, cx| this.accept(cx)));
+        let cancel = Button::new(
+            "font-picker-cancel",
+            crate::collector_view::tr(cx, "fonts-cancel"),
+        )
+        .on_click(cx.listener(|this, _, _, cx| this.reject(cx)));
+        footer_buttons(vec![
+            (FooterRole::Accept, ok.into_any_element()),
+            (FooterRole::Reject, cancel.into_any_element()),
+        ])
+    }
+}
+
+fn close_font_picker(cx: &mut App) {
+    if let Some(open) = dialog_window_handle(FONT_PICKER_DIALOG_ID, cx) {
+        cx.defer(move |cx| open.accept(cx));
     }
 }
 
@@ -1410,7 +1519,6 @@ pub fn open_font_picker(selection: Option<EditboxSelection>, cx: &mut App) -> bo
         return false;
     }
     let mut spec = DialogWindowSpec::titled(FONT_PICKER_DIALOG_ID, "fonts-choose-font");
-    spec.modality = Modality::Window;
     spec.resizable = true;
     let accepted = state.clone();
     spec.on_accept = Some(Rc::new(move |_, cx| {
@@ -1426,4 +1534,88 @@ pub fn open_font_picker(selection: Option<EditboxSelection>, cx: &mut App) -> bo
         cx,
     );
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use gpui::TestAppContext;
+    use hikari_ass::load_ass;
+    use hikari_document::SubtitleDocument;
+    use hikari_shell::install_shell_globals;
+
+    use super::*;
+    use crate::FallbackFontService;
+
+    #[gpui::test]
+    fn a_picked_font_never_costs_text_typed_meanwhile_or_reaches_another_line(
+        cx: &mut TestAppContext,
+    ) {
+        let (picker, session, lines) = cx.update(|cx| {
+            install_shell_globals(cx);
+            let workspace = cx.new(|_| WorkspaceEntity::new());
+            let script = b"[Script Info]\nScriptType: v4.00+\n\n[Events]\n\
+                Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n\
+                Dialogue: 0,0:00:00.00,0:00:01.00,Default,,0,0,0,,one\n\
+                Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,two\n";
+            let document = SubtitleDocument::new(load_ass(script).document);
+            let lines: Vec<_> = document.lines().map(|line| line.id).collect();
+            let session = workspace.update(cx, |workspace, cx| {
+                workspace.create_unsaved(document, cx);
+                workspace.active_session_entity().expect("open")
+            });
+            session.update(cx, |session, cx| session.navigate_to(lines[0], cx));
+            let folder = std::env::temp_dir().join(format!("hk-picker-{}", std::process::id()));
+            let service = Arc::new(FallbackFontService);
+            let catalogs =
+                cx.new(|cx| FontCatalogsEntity::new(folder, service, None, None, None, cx));
+            let picker = cx.new(|cx| FontPickerState::new(catalogs, Some(workspace), None, cx));
+            picker.update(cx, |picker, cx| {
+                assert!(picker.open_for_active(0, 0, false, cx));
+            });
+            (picker, session, lines)
+        });
+        let pick = |family: &str, cx: &mut TestAppContext| {
+            picker.update(cx, |picker, cx| picker.set_family(family, cx));
+            cx.run_until_parked();
+        };
+        let text = |at: usize, cx: &mut TestAppContext| {
+            session.read_with(cx, |session, _| {
+                let draft = session
+                    .draft_text()
+                    .filter(|_| session.draft_line() == Some(lines[at]));
+                let text = draft.map(<[u8]>::to_vec);
+                let text = text.unwrap_or_else(|| {
+                    session
+                        .document()
+                        .line(lines[at])
+                        .expect("line")
+                        .text
+                        .clone()
+                });
+                String::from_utf8(text).expect("text")
+            })
+        };
+
+        pick("Impact", cx);
+        assert_eq!(text(0, cx), "{\\fnImpact}one");
+        session.update(cx, |session, cx| {
+            session.edit_draft_text(lines[0], b"{\\fnImpact}one more".to_vec(), cx);
+        });
+        cx.run_until_parked();
+        pick("Verdana", cx);
+        let typed = text(0, cx);
+        assert!(
+            typed.contains("Verdana") && typed.ends_with("one more"),
+            "{typed}"
+        );
+
+        session.update(cx, |session, cx| session.navigate_to(lines[1], cx));
+        cx.run_until_parked();
+        pick("Tahoma", cx);
+        assert_eq!(text(1, cx), "{\\fnTahoma}two");
+        picker.update(cx, |picker, cx| picker.cancel(cx));
+        assert_eq!([text(0, cx), text(1, cx)], [typed, "two".to_owned()]);
+    }
 }

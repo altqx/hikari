@@ -264,6 +264,15 @@ impl Script {
         document: Option<PathBuf>,
     ) -> std::io::Result<Self> {
         let (bytes, fonts) = apart_from_fonts(subtitles);
+        Self::write_bytes(&bytes, fonts, title, document)
+    }
+
+    fn write_bytes(
+        ass: &[u8],
+        fonts: Vec<FontAttachment>,
+        title: String,
+        document: Option<PathBuf>,
+    ) -> std::io::Result<Self> {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let number = NEXT.fetch_add(1, Ordering::Relaxed);
         let name = format!("hikarisub-mux-window-{}-{number}", std::process::id());
@@ -277,7 +286,7 @@ impl Script {
             document,
             hss: None,
         };
-        fs::write(&script.ass, bytes)?;
+        fs::write(&script.ass, ass)?;
         Ok(script)
     }
 

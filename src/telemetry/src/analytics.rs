@@ -88,11 +88,10 @@ const PANELS: [(&str, &str); 13] = [
     ("spellchecker", "spellchecker"),
 ];
 
-const DIALOGS: [&str; 45] = [
+const DIALOGS: [&str; 44] = [
     "about",
     "alignToVideo",
     "allTagsEdition",
-    "aspectRatio",
     "attachments",
     "autosaves",
     "columns",

@@ -422,6 +422,7 @@ impl From<Ready> for NewJob {
             fonts: ready.all_fonts,
             replaces: ready.replaces,
             replaces_outputs_of: Vec::new(),
+            edited: None,
             confined_to: ready.confined_to,
         }
     }

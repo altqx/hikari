@@ -32,6 +32,7 @@ impl LineCounts {
     pub(super) fn new(cx: &mut Context<ExportDialogView>) -> Self {
         let shown = cx.observe_global::<ShownLines>(|this, cx| {
             this.line_counts.counted = None;
+            this.styles_changed = true;
             cx.notify();
         });
         let generated = GeneratedLinesStore::global(cx);

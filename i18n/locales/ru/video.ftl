@@ -1,7 +1,5 @@
 video-reset = Сбросить
 
-video-ok = ОК
-
 video-aspect-ratio-ba72cf54 = Соотношение сторон
 
 video-taller = Выше

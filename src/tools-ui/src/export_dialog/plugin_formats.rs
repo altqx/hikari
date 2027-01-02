@@ -167,6 +167,7 @@ impl ExportDialogView {
             ..ExportReport::default()
         };
         self.reported = true;
+        self.close_when_nothing_to_read(cx);
     }
 
     pub(super) fn show_write_error(

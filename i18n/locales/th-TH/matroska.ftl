@@ -64,6 +64,7 @@ matroska-mux-state-done = เสร็จสิ้น
 matroska-mux-state-done-with-warnings = เสร็จสิ้นพร้อมคำเตือน
 matroska-mux-state-failed = ล้มเหลว
 matroska-mux-state-cancelled = ยกเลิกแล้ว
+matroska-mux-state-held = กำลังแก้ไข
 matroska-mux-chapter-hidden = ซ่อนไว้
 matroska-mux-field-name = ชื่อ
 matroska-mux-field-language = ภาษา

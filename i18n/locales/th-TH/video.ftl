@@ -1,7 +1,5 @@
 video-reset = รีเซ็ต
 
-video-ok = ตกลง
-
 video-aspect-ratio-ba72cf54 = อัตราส่วนภาพ
 
 video-taller = สูงขึ้น

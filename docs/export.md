@@ -110,7 +110,7 @@ Open subtitles accepts `.ytt` and `.srv3` files (filter **YouTube timed text**).
 - **Goldens:** `tests/fixtures/import/srv3/golden` holds YTSubConverter's ASS for every export golden and for the files in `inputs/`; `regenerate.sh` writes them too.
 
 ## The report
-After writing, the window lists every Line that lost or had something approximated, with its grid row; choosing a row selects that Line. The kinds (`core::ExportLoss`):
+The window isn't modal. An export writes the Lines as they were when it started, whatever changes meanwhile. When nothing was lost and there is nothing more to read, the window closes and a notice offers **Show the file**. Otherwise it stays open and lists every Line that lost or had something approximated, with its grid row; choosing a row selects that Line in the exported document. The kinds (`core::ExportLoss`):
 
 | Kind | When |
 |---|---|

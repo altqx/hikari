@@ -26,9 +26,17 @@ attachments-extract-50747070 = 擷取
 
 attachments-could-not-write = 無法寫入 { $arg1 }。
 
+attachments-extracted = 已擷取 { $count } 個附件
+
+attachments-show-the-folder = 顯示資料夾
+
 attachments-already-exists-replace-it = 「{ $arg1 }」已存在。要覆蓋嗎？
 
 attachments-replace = 覆蓋
+
+attachments-replace-all = 全部覆蓋
+
+attachments-skip = 略過
 
 attachments-name = 名稱
 

@@ -1,7 +1,5 @@
 video-reset = 재설정
 
-video-ok = 확인
-
 video-aspect-ratio-ba72cf54 = 가로 세로 비율
 
 video-taller = 세로로 길게

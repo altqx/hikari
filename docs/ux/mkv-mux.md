@@ -107,7 +107,7 @@ Q924, Q931–Q933:
 - **Chapters already there.** An import joins them as one undo step, and leaves out a chapter that starts where one is already. The notice says how many were added, kept and left out, with **Replace** (the new ones in place of the default edition's, or of all editions when the import has several) and **Undo**. Both do nothing once the file has a newer step. With toasts off, delete the old chapters in **Edit chapters…** to replace them.
 - **Times** (Q933). With a video loaded, a chapter snaps to the start of its frame and is stored as the millisecond-rounded time mkvmerge writes for that frame. Variable frame rate goes through the timecodes. There is no 1 ms early shift.
 - **On the seek bar**, each chapter of the default edition is a 1-unit tick in `muted`, with its name as the tooltip, as in [video-controls.md](video-controls.md).
-- **The Chapters panel** (panel 23) lists the default edition's chapters flat in the Simple sense: time, name, and the hidden glyph. A double-click seeks; **Add chapter here** (Video 2047) adds one at the current frame.
+- **The Chapters panel** (panel 23) lists the default edition's chapters flat in the Simple sense: time, name, and the hidden glyph. A double-click seeks; **Add chapter here** (Video 2047) adds one at the current frame. In a file that isn't a `.hss`, the empty panel has **Convert to .hss…**.
 
 ### The chapter editor
 
@@ -175,11 +175,11 @@ Q923, Q937, with the owner's change that there is no separate mux file:
 Q925, Q928, Q938:
 
 - **The Mux queue** is a side bar panel (panel 22), in the tools side bar after Source control. Its strip tab has a badge with the number of pending and running jobs.
-- **Rows:** the output name, the source in `muted`, a progress bar while running, and the state with its glyph: Pending, Running, Done, Done with warnings (`warning`), Failed (`danger`), Cancelled (`muted`).
-- **Per row:** **Cancel** while pending or running; **Retry** after Failed or Cancelled; **Edit**, which takes the job back into the Mux window and out of the queue; **Show in folder**; **Show log** (mkvmerge's output and the check's report).
+- **Rows:** the output name, the source in `muted`, a progress bar while running, and the state with its glyph: Pending, Running, Done, Done with warnings (`warning`), Failed (`danger`), Cancelled (`muted`), Being edited.
+- **Per row:** **Cancel** while pending or running; **Retry** after Failed or Cancelled; **Edit**, which opens the job in the Mux window. The job stays in its place and waits, with any later one that writes the same file, until **Add to queue** replaces it or the window closes, which leaves it as it was; **Show in folder**; **Show log** (mkvmerge's output and the check's report).
 - **One job at a time** by default. **Settings › Conversion › Muxing › Jobs at once** takes 1–4.
 - **Saved across restarts** in the User folder. A job that was running starts again as Pending.
-- **Header:** **Mux all** and **Mux changed**, the Mux all episodes and Mux changed episodes commands (Q928), then ⋯ with **Clear finished**, which removes every job that ended. A line under it says what the last run queued: "Mux changed episodes: 3 queued · 9 up to date, skipped".
+- **Header:** **Mux all** and **Mux changed**, the Mux all episodes and Mux changed episodes commands (Q928), then ⋯ with **Clear finished**, which removes every job that ended, but not one that is being edited. A line under it says what the last run queued: "Mux changed episodes: 3 queued · 9 up to date, skipped".
   - **Mux all episodes** queues every `.hss` in the Project that has a recipe, its own or included. It skips outputs that are up to date.
   - **Mux changed episodes** queues only the ones whose inputs changed since their output was made. An episode without an output isn't queued.
   - Both read the saved files. A file in the output's place, or in the place of any part of a split one, that HikariSub didn't mux is never replaced. An episode without a video, whose picked tracks or series file are gone, whose effects don't run here, or that makes the same file as another episode, isn't queued; the Log says why. It also names the open episodes with unsaved edits, which weren't muxed. When the Project's file or its preset can't be read, nothing is queued.

@@ -26,9 +26,17 @@ attachments-extract-50747070 = 提取
 
 attachments-could-not-write = 无法写入 { $arg1 }。
 
+attachments-extracted = 已提取 { $count } 个附件
+
+attachments-show-the-folder = 显示文件夹
+
 attachments-already-exists-replace-it = “{ $arg1 }”已存在。是否替换？
 
 attachments-replace = 替换
+
+attachments-replace-all = 全部替换
+
+attachments-skip = 跳过
 
 attachments-name = 名称
 

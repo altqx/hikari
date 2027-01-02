@@ -1,7 +1,5 @@
 video-reset = Redefinir
 
-video-ok = OK
-
 video-aspect-ratio-ba72cf54 = Proporção
 
 video-taller = Mais alto

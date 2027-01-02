@@ -310,7 +310,7 @@ fn register_clear_finished(cx: &mut App) {
                 return CommandAvailability::Disabled(Some(QUEUE_ELSEWHERE));
             }
             let jobs = queue(cx).map(|queue| &queue.read(cx).jobs);
-            if jobs.is_some_and(|jobs| jobs.iter().any(|job| !job.state.is_active())) {
+            if jobs.is_some_and(|jobs| jobs.iter().any(MuxJob::is_finished)) {
                 CommandAvailability::Enabled
             } else {
                 CommandAvailability::Disabled(None)
@@ -501,7 +501,7 @@ fn take_step(step: Step, tally: &mut Tally, cx: &mut App) -> Option<(String, New
             if ready.leaves_chapters_out() {
                 tally.chapters_left_out.push(name.clone());
             }
-            if will_write(&ready.plan, cx).is_empty() {
+            if will_write(&ready.plan, None, cx).is_empty() {
                 return Some((name, (*ready).into()));
             }
             let why = tr(cx, "matroska-mux-not-queued-twice");
@@ -586,8 +586,10 @@ pub(super) fn is_here(cx: &App) -> bool {
     runner.is_some_and(|runner| !runner.is_elsewhere())
 }
 
-pub(super) fn will_write(plan: &MuxPlan, cx: &App) -> Vec<QueuedOutput> {
-    queue(cx).map_or_else(Vec::new, |queue| queue.read(cx).will_write(plan))
+pub(super) fn will_write(plan: &MuxPlan, edited: Option<u64>, cx: &App) -> Vec<QueuedOutput> {
+    let outputs = queue(cx).map(|queue| queue.read(cx).will_write(plan));
+    let others = outputs.into_iter().flatten();
+    others.filter(|output| Some(output.job) != edited).collect()
 }
 
 pub(super) fn uses(file: &Path, cx: &App) -> bool {
@@ -602,6 +604,38 @@ pub(super) struct NewJob {
     pub replaces: MayReplace,
     pub replaces_outputs_of: Vec<u64>,
     pub confined_to: Option<PathBuf>,
+    pub edited: Option<u64>,
+}
+
+pub(super) struct HeldJob {
+    pub id: u64,
+    _let_go: oneshot::Sender<()>,
+}
+
+impl HeldJob {
+    fn take(id: u64, cx: &mut App) -> Option<(Self, MuxJob)> {
+        let job = change(cx, |queue| queue.hold(id).cloned()).flatten()?;
+        let (let_go, dropped) = oneshot::channel();
+        cx.spawn(async move |cx| {
+            let _ = dropped.await;
+            cx.update(|cx| {
+                change(cx, |queue| queue.release(id));
+                start_more(cx);
+            });
+        })
+        .detach();
+        let held = Self {
+            id,
+            _let_go: let_go,
+        };
+        Some((held, job))
+    }
+
+    pub(super) fn remove(self, cx: &mut App) {
+        if change(cx, |queue| queue.take(self.id)).flatten().is_some() {
+            cx.global::<Runner>().forget(self.id);
+        }
+    }
 }
 
 pub(super) fn add(job: NewJob, cx: &mut App) -> oneshot::Receiver<Result<(), MuxError>> {
@@ -631,6 +665,7 @@ pub(super) fn add(job: NewJob, cx: &mut App) -> oneshot::Receiver<Result<(), Mux
         replaces,
         replaces_outputs_of,
         confined_to,
+        edited,
     } = job;
     let label = script.title.clone();
     let kept = on_own_thread(move || {
@@ -653,13 +688,19 @@ pub(super) fn add(job: NewJob, cx: &mut App) -> oneshot::Receiver<Result<(), Mux
         let Ok(kept) = kept.await else { return };
         let added = kept.and_then(|job| {
             cx.update(|cx| {
-                let mut others = will_write(&job.plan, cx).into_iter();
+                let mut others = will_write(&job.plan, edited, cx).into_iter();
                 let agreed = &job.replaces_outputs_of;
                 if let Some(other) = others.find(|other| !agreed.contains(&other.job)) {
                     cx.global::<Runner>().forget(id);
                     return Err(MuxError::OutputBusy { file: other.file });
                 }
-                change(cx, |queue| queue.add(id, job));
+                change(cx, |queue| match edited {
+                    Some(old) => queue.replace(old, id, job),
+                    None => queue.add(id, job),
+                });
+                if let Some(old) = edited {
+                    cx.global::<Runner>().forget(old);
+                }
                 start_more(cx);
                 Ok(())
             })
@@ -886,35 +927,40 @@ pub(super) fn is_window_open(cx: &mut App) -> bool {
 }
 
 fn edit(id: u64, cx: &mut App) {
-    let is_running = queue(cx)
+    let is_held = queue(cx)
         .and_then(|queue| queue.read(cx).job(id))
-        .is_none_or(|job| job.state == MuxJobState::Running);
-    if is_running {
+        .is_some_and(|job| job.held);
+    if is_held {
+        if let Some(open) = dialog_window::handle(MUX_WINDOW, cx) {
+            let _ = open.update(cx, |_, window, _| window.activate_window());
+        }
         return;
     }
     if is_window_open(cx) {
         return;
     }
-    let runner = cx.global::<Runner>();
-    let script = match Script::kept_in(runner.job_folder(id)) {
-        Ok(script) => script,
+    let folder = cx.global::<Runner>().job_folder(id);
+    let Some((held, job)) = HeldJob::take(id, cx) else {
+        return;
+    };
+    let MuxJob {
+        mut plan, confined, ..
+    } = job;
+    let (script, plan) = match Script::copy_of_kept(&folder, &mut plan) {
+        Ok(script) => (script, plan),
         Err(why) => {
             let title = tr(cx, "matroska-mux-job-not-opened");
             log_notice(cx, LogSeverity::Error, title, text::error(&why, cx));
             return;
         }
     };
-    let log = runner.log_file(id);
-    let Some(MuxJob { plan, confined, .. }) = change(cx, |queue| queue.take(id)).flatten() else {
-        return;
-    };
-    let _ = fs::remove_file(log);
     let shell = command_window(None, cx);
     let presets = PresetList::for_window(shell, cx);
     MuxWindow::open(
         script,
         presets,
         Start::Job {
+            held,
             plan: Box::new(plan),
             confined_to: confined.map(|confined| confined.folder().to_path_buf()),
         },
@@ -996,16 +1042,16 @@ impl Script {
             .map_err(not_writable(&file))
     }
 
-    fn kept_in(folder: PathBuf) -> Result<Self, MuxError> {
-        let kept = KeptScript::read(&folder)?;
-        Ok(Self {
-            fonts: kept.fonts_in(&folder)?,
-            ass: folder.join(ASS_FILE),
-            title: kept.title,
-            document: kept.document,
-            hss: kept.hss,
-            folder,
-        })
+    fn copy_of_kept(job_folder: &Path, plan: &mut MuxPlan) -> Result<Self, MuxError> {
+        let kept = KeptScript::read(job_folder)?;
+        let kept_ass = job_folder.join(ASS_FILE);
+        let fonts = kept.fonts_in(job_folder)?;
+        let ass = fs::read(&kept_ass).map_err(unreadable(&kept_ass))?;
+        let mut script = Self::write_bytes(&ass, fonts, kept.title, kept.document)
+            .map_err(not_writable(&std::env::temp_dir()))?;
+        script.hss = kept.hss;
+        keep_files(plan, job_folder, &script.folder)?;
+        Ok(script)
     }
 }
 
@@ -1017,7 +1063,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_job_taken_back_has_its_script_with_its_fonts_and_chapters() {
+    fn an_edited_job_has_a_copy_of_its_script_with_its_fonts_and_chapters() {
         let folder = std::env::temp_dir().join(format!("hikari-mux-job-{}", std::process::id()));
         let ass = b"[Script Info]\nTitle: a\n\n[Fonts]\nfontname: a_0.ttf\n!!!!\n";
         let subtitles = Document::new(load_ass(ass).document);
@@ -1034,14 +1080,22 @@ mod tests {
         drop(script);
 
         assert!(KeptScript::read(&folder).unwrap().proves_fonts);
-        let again = Script::kept_in(folder.clone()).unwrap();
+        let mut plan = MuxPlan {
+            chapters_file: Some(folder.join(ASS_FILE)),
+            ..MuxPlan::default()
+        };
+        let again = Script::copy_of_kept(&folder, &mut plan).unwrap();
+        assert_eq!(plan.chapters_file.as_ref(), Some(&again.ass));
         assert_eq!(again.title, "ep04.hss");
         assert_eq!(again.document.as_deref(), Some(Path::new("/subs/ep04.hss")));
         assert_eq!(again.hss, hss);
         assert_eq!(fs::read(&again.ass).unwrap(), ass);
         assert_eq!(again.fonts[0].name, "a_0.ttf");
         assert_eq!(*again.fonts[0].bytes, [0, 0, 0]);
+        let copy = again.folder.clone();
         drop(again);
-        assert!(!folder.exists());
+        assert!(!copy.exists());
+        assert_eq!(fs::read(folder.join(ASS_FILE)).unwrap(), ass);
+        fs::remove_dir_all(folder).unwrap();
     }
 }

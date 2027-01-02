@@ -59,7 +59,7 @@ An ASS file carries fonts in `[Fonts]` and graphics in `[Graphics]`, each as a `
 
 - **Attach font…** and **Attach graphic…** take several files and add them in one undo step, "Attach fonts" or "Attach graphics". A font is named as Aegisub names it, with `_0` before the extension (`Noto Sans.ttf` becomes `Noto Sans_0.ttf`), and a graphic keeps its file name. The data is written in lines of 80 characters.
 - **Before attaching, HikariSub asks** when a file is over 10 MB, when the attachments would total over 50 MB, or when a font's licence restricts embedding. A font is restricted when its OS/2 `fsType` has bit 1 set and neither bit 2 nor bit 3. Attach goes on with every file; the user decides.
-- **Extract…** writes one attachment to a file the user names, or several to a folder under their own names. An existing file is replaced only after asking.
+- **Extract…** writes one attachment to a file the user names, or several to a folder under their own names. An existing file is replaced only after asking: **Replace**, **Replace all** when more files are waiting, or **Skip**. A notice then tells how many were extracted and offers **Show the folder**.
 - **Remove** takes the selected attachments out in one undo step, "Remove attachment". A section left without attachments goes.
 - **Collect fonts › Attach to subtitles** attaches the fonts the active tab uses, in one "Attach fonts" step, with the same names and warnings. A font already attached under the same name is replaced in that step, or kept if the user says so ([exporting-mode.md](ux/exporting-mode.md#collect-fonts)).
 

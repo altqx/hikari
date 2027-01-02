@@ -26,9 +26,17 @@ attachments-extract-50747070 = 추출
 
 attachments-could-not-write = { $arg1 }(을)를 쓰지 못했습니다.
 
+attachments-extracted = 첨부 파일 { $count }개 추출됨
+
+attachments-show-the-folder = 폴더 보기
+
 attachments-already-exists-replace-it = “{ $arg1 }”이(가) 이미 있습니다. 교체하시겠습니까?
 
 attachments-replace = 교체
+
+attachments-replace-all = 모두 교체
+
+attachments-skip = 건너뛰기
 
 attachments-name = 이름
 

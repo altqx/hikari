@@ -12,8 +12,8 @@ use hikari_editor_core::ass_colour_text;
 use hikari_i18n::FluentValue;
 use hikari_settings::WindowId;
 use hikari_shell::controls::{
-    CheckBox, ComboBox, ControlColours, EditableComboBox, SpinBox, SpinBoxEvent, drawn_button,
-    rgba, with_tooltip,
+    CheckBox, ComboBox, ControlColours, EditableComboBox, FooterRole, SpinBox, SpinBoxEvent,
+    drawn_button, footer_buttons, rgba, with_tooltip,
 };
 use hikari_shell::{
     AppDialog, ColourPickerOptions, ColourPopover, ColourPopoverEvent, DialogContent,
@@ -453,12 +453,19 @@ impl DialogContent for DummyVideoWindow {
                     handle.reject(cx);
                 }
             });
-        vec![open.into_any_element(), cancel.into_any_element()]
+        footer_buttons(vec![
+            (FooterRole::Accept, open.into_any_element()),
+            (FooterRole::Reject, cancel.into_any_element()),
+        ])
     }
 }
 
 fn open_dummy(text: &str, main_window: AnyWindowHandle, cx: &mut App) {
     open_video(PathBuf::from(text), cx);
+    show_video_panel(main_window, cx);
+}
+
+pub(super) fn show_video_panel(main_window: AnyWindowHandle, cx: &mut App) {
     if let Some(dock) = crate::audio_wiring::main_dock(cx) {
         let _ = main_window.update(cx, |_, window, cx| {
             ensure_video_panel_visible(&dock, window, cx)

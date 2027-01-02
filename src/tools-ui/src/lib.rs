@@ -6,6 +6,7 @@ pub mod dialog_window;
 pub mod export_dialog;
 pub mod external_problems;
 mod file_data_form;
+mod file_notice;
 mod file_problems;
 mod find_files;
 mod find_questions;
