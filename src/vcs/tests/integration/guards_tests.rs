@@ -1,6 +1,7 @@
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, SystemTime};
 use std::{fs, io};
 
 use hikari_vcs::{
@@ -534,6 +535,9 @@ fn an_undone_commit_and_a_merge_go_back_exactly_or_not_at_all() {
     repo.git(&["rm", "-q", "-f", "b.txt"]);
     let elsewhere = git.go_back(root, &first, &commit, FilesGoBack::Yes);
     assert_eq!(elsewhere.unwrap_err().problem, VcsProblem::ChangedMeanwhile);
+    let resaved = fs::File::options().write(true).open(root.join("a.txt"));
+    let later = SystemTime::now() + Duration::from_secs(60);
+    resaved.unwrap().set_modified(later).unwrap();
     git.go_back(root, &merged, &commit, FilesGoBack::Yes)
         .unwrap();
     assert_eq!(git.head_place(root).unwrap(), first);

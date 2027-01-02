@@ -877,10 +877,19 @@ impl GitEngine {
             ));
         }
         let how = match files {
-            FilesGoBack::Yes => "--keep",
+            FilesGoBack::Yes => {
+                self.forgive_resaved_files(repo);
+                "--keep"
+            }
             FilesGoBack::No => "--soft",
         };
         self.write(repo, &svec(&["reset", how, commit]))
+    }
+
+    /// `git reset --keep` refuses a file with a new time, even when its text is the same.
+    fn forgive_resaved_files(&self, repo: &Path) {
+        let args = svec(&["update-index", "-q", "--refresh"]);
+        let _ = self.run_trusted(repo, &args, b"", TimeLimit::Write);
     }
 
     fn is_on_branch(&self, repo: &Path) -> Result<bool, VcsFailure> {
