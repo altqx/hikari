@@ -74,6 +74,12 @@ conversion-also-set-the-layout-resolution = Ustaw też rozdzielczość układu n
 
 conversion-don-t-ask-again = Nie pytaj ponownie
 
+conversion-more-options = Więcej opcji…
+
+conversion-the-subtitles-now-fit = Napisy pasują teraz do wideo { $arg1 } × { $arg2 }.
+
+conversion-the-script-resolution-is-now = Rozdzielczość skryptu to teraz { $arg1 } × { $arg2 }.
+
 conversion-text-keeps-its-proportions-positions = Tekst zachowuje proporcje. Pozycje podążają za nowym obrazem.
 
 conversion-text-stretches-with-the-picture = Tekst rozciąga się razem z obrazem.

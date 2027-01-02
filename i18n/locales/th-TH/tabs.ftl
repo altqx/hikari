@@ -48,13 +48,7 @@ tabs-compare = เปรียบเทียบ
 
 tabs-turn-off-comparison = ปิดการเปรียบเทียบ
 
-tabs-open-video = เปิดวิดีโอ
-
 tabs-open-with-the-video = เปิด “{ $arg1 }” พร้อมวิดีโอหรือไม่?
-
-tabs-it-is-next-to-and = พบอยู่ถัดจาก { $arg1 } โดยมีชื่อตรงกัน
-
-tabs-open-both = เปิดทั้งสอง
 
 tabs-video-only = วิดีโอเท่านั้น
 

@@ -420,6 +420,12 @@ main-window-their-aspect-ratios-differ-set = Their aspect ratios differ. Set the
 
 main-window-this-is-usually-fine-if = This is usually fine. If you haven’t formatted the subtitles yet and plan to typeset on this video, set the layout resolution to match the video.
 
+main-window-the-ycbcr-matrix-is-now = The YCbCr matrix is now { $arg1 }.
+
+main-window-the-colours-were-converted = The colours were converted and the YCbCr matrix is now { $arg1 }.
+
+main-window-the-layout-resolution-is-now = The layout resolution is now { $arg1 }.
+
 main-window-inserts-a-hard-space-at = Inserts a hard space ({ $arg1 }) at the cursor in the line editor
 
 main-window-insert-hard-space = Insert hard space

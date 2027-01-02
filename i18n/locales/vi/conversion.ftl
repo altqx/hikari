@@ -74,6 +74,12 @@ conversion-also-set-the-layout-resolution = Đồng thời đặt độ phân gi
 
 conversion-don-t-ask-again = Không hỏi lại
 
+conversion-more-options = Tuỳ chọn khác…
+
+conversion-the-subtitles-now-fit = Phụ đề hiện đã khớp với video, { $arg1 } × { $arg2 }.
+
+conversion-the-script-resolution-is-now = Độ phân giải kịch bản hiện là { $arg1 } × { $arg2 }.
+
 conversion-text-keeps-its-proportions-positions = Chữ giữ nguyên tỷ lệ. Vị trí tự điều chỉnh theo khung hình mới.
 
 conversion-text-stretches-with-the-picture = Chữ kéo giãn theo khung hình.

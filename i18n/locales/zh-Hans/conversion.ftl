@@ -74,6 +74,12 @@ conversion-also-set-the-layout-resolution = 同时将排版分辨率设为视频
 
 conversion-don-t-ask-again = 不再询问
 
+conversion-more-options = 更多选项…
+
+conversion-the-subtitles-now-fit = 字幕现已适配视频（{ $arg1 } × { $arg2 }）。
+
+conversion-the-script-resolution-is-now = 脚本分辨率现为 { $arg1 } × { $arg2 }。
+
 conversion-text-keeps-its-proportions-positions = 文本保持原有比例，坐标随新画面缩放。
 
 conversion-text-stretches-with-the-picture = 文本随画面一起拉伸。

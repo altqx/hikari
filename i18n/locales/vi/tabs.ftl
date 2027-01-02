@@ -48,13 +48,7 @@ tabs-compare = So sánh
 
 tabs-turn-off-comparison = Tắt so sánh
 
-tabs-open-video = Mở video
-
 tabs-open-with-the-video = Mở "{ $arg1 }" cùng với video?
-
-tabs-it-is-next-to-and = Tìm thấy cùng tên ngay cạnh { $arg1 }.
-
-tabs-open-both = Mở cả hai
 
 tabs-video-only = Chỉ mở video
 

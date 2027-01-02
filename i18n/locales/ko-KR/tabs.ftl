@@ -48,13 +48,7 @@ tabs-compare = 비교
 
 tabs-turn-off-comparison = 비교 해제
 
-tabs-open-video = 영상 열기
-
 tabs-open-with-the-video = 영상과 함께 “{ $arg1 }”(을)를 여시겠습니까?
-
-tabs-it-is-next-to-and = { $arg1 } 옆에서 같은 이름의 파일을 찾았습니다.
-
-tabs-open-both = 둘 다 열기
 
 tabs-video-only = 영상만
 

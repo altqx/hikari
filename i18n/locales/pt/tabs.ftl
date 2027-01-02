@@ -48,13 +48,7 @@ tabs-compare = Comparar
 
 tabs-turn-off-comparison = Desativar comparação
 
-tabs-open-video = Abrir vídeo
-
 tabs-open-with-the-video = Abrir "{ $arg1 }" junto com o vídeo?
-
-tabs-it-is-next-to-and = Encontrado ao lado de { $arg1 } com nome correspondente.
-
-tabs-open-both = Abrir ambos
 
 tabs-video-only = Somente vídeo
 

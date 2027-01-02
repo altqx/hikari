@@ -74,6 +74,12 @@ conversion-also-set-the-layout-resolution = 레이아웃 해상도도 영상 해
 
 conversion-don-t-ask-again = 다시 묻지 않음
 
+conversion-more-options = 옵션 더 보기…
+
+conversion-the-subtitles-now-fit = 자막을 영상({ $arg1 } × { $arg2 })에 맞췄습니다.
+
+conversion-the-script-resolution-is-now = 스크립트 해상도가 이제 { $arg1 } × { $arg2 }입니다.
+
 conversion-text-keeps-its-proportions-positions = 텍스트는 비율을 유지합니다. 위치는 새 화면을 따릅니다.
 
 conversion-text-stretches-with-the-picture = 텍스트가 화면과 함께 늘어납니다.

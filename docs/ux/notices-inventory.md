@@ -51,7 +51,10 @@ PU6 ([#308](https://github.com/altqx/hikari/issues/308)) moved the questions of 
 Collect fonts' "The zip file already exists, delete it?" (Yes / No, titled "Confirmation") is a message box
 titled "Collect fonts" with Replace / Cancel (PU6-font-collector-replace), and "Incompatible resolution"
 (Change / Do not change / Disable warning) a message box titled "Open video" with its choices as buttons and
-"Don't ask again" (PU6-resolution-question). A3 and A4 come from the Spellchecker panel (PU6-spellchecker-panel).
+"Don't ask again" (PU6-resolution-question). Since [ADR 0042](../adr/0042-the-document-stays-in-reach.md)
+the questions a video raises when it opens, and the offer of the subtitles next to it, are a bar under the tabs
+([resample.md](resample.md#when-a-video-opens)); an answer that changes the Document posts a notice titled
+"Open video" with Undo. A3 and A4 come from the Spellchecker panel (PU6-spellchecker-panel).
 
 PU7 ([#309](https://github.com/altqx/hikari/issues/309)): Settings > General > Legacy's Import legacy hotkeys… tells
 its result in a toast titled "Import legacy hotkeys": info with how many bindings were added, kept and

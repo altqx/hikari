@@ -9,7 +9,7 @@ use gpui::{
 };
 use hikari_panel_video::{SnapshotPicture, SnapshotPixels, VideoSnapshot};
 use hikari_shell::controls::{ControlColours, FooterRole, focus_outline, tab_focused};
-use hikari_shell::{DialogContent, DialogWindowSpec, Modality, active_theme, dialog_text_size};
+use hikari_shell::{DialogContent, DialogWindowSpec, active_theme, dialog_text_size};
 use hikari_theme::UiFont;
 use hikari_tools::resample::{ResolutionChoice, resolution_preview_script, same_shape};
 use hikari_tools::script_resolution::Resolution;
@@ -18,8 +18,8 @@ use image::{DynamicImage, Frame, RgbImage, RgbaImage, imageops};
 use smallvec::smallvec;
 
 use super::dialog_window::{
-    accept, body_text, check_box, default_button, footer, icon, open_hosted, palette, spoken_text,
-    tr, tr_args,
+    accept, body_text, check_box, close, default_button, footer, icon, open_hosted, palette,
+    spoken_text, tr, tr_args,
 };
 
 const ID: &str = "resolutionQuestion";
@@ -72,7 +72,6 @@ pub(crate) fn ask_resolution(
     open_hosted(ID, cx, move |_, cx| {
         let default = cx.focus_handle().tab_stop(true);
         let mut spec = DialogWindowSpec::new(ID, title);
-        spec.modality = Modality::Window;
         spec.default_button = Some(default.clone());
         let view = cx.new(|cx| {
             draw_pictures(sizes, picture, cx);
@@ -91,17 +90,12 @@ pub(crate) fn ask_resolution(
         spec.on_enter = Some(Rc::new(move |_, cx| {
             on_enter.update(cx, |view, cx| view.answer(cx));
         }));
-        let on_reject = view.clone();
-        spec.on_reject = Some(Rc::new(move |_, cx| {
-            let kept = Answer {
-                choice: ResolutionChoice::Keep,
-                set_layout: false,
-                dont_ask: false,
-            };
-            on_reject.update(cx, |view, cx| view.finish(kept, cx));
-        }));
         (view, spec)
     });
+}
+
+pub(crate) fn close_resolution_question(cx: &mut App) {
+    close(ID, cx);
 }
 
 fn draw_pictures(
@@ -322,7 +316,7 @@ fn body_width(sizes: Sizes, window: &Window, cx: &App) -> f32 {
     32.0 + 16.0 + text + 16.0 + MADE_FRAME
 }
 
-fn numbers(cx: &App, id: &str, sizes: &[Resolution]) -> SharedString {
+pub(crate) fn numbers(cx: &App, id: &str, sizes: &[Resolution]) -> SharedString {
     const NAMES: [&str; 4] = ["arg1", "arg2", "arg3", "arg4"];
     let values = sizes.iter().flat_map(|r| [r.width, r.height]);
     let args: Vec<_> = NAMES
@@ -341,10 +335,6 @@ impl ResolutionQuestion {
             dont_ask: self.dont_ask,
         };
         cx.defer(|cx| accept(ID, cx));
-        self.finish(answer, cx);
-    }
-
-    fn finish(&mut self, answer: Answer, cx: &mut Context<Self>) {
         if let Some(answered) = self.answered.take() {
             cx.defer(move |cx| answered(answer, cx));
         }

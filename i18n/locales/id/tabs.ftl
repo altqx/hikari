@@ -48,13 +48,7 @@ tabs-compare = Bandingkan
 
 tabs-turn-off-comparison = Nonaktifkan perbandingan
 
-tabs-open-video = Buka video
-
 tabs-open-with-the-video = Buka "{ $arg1 }" bersama video?
-
-tabs-it-is-next-to-and = Ditemukan di sebelah { $arg1 } dengan nama yang cocok.
-
-tabs-open-both = Buka keduanya
 
 tabs-video-only = Video saja
 

@@ -416,6 +416,12 @@ main-window-their-aspect-ratios-differ-set = 兩者長寬比不同。要將版�
 
 main-window-this-is-usually-fine-if = 這通常不會造成問題。若字幕尚未排版且準備在此影片上進行特效排版，請將版面解析度設為與影片一致。
 
+main-window-the-ycbcr-matrix-is-now = YCbCr 色彩矩陣現為 { $arg1 }。
+
+main-window-the-colours-were-converted = 色彩已轉換，YCbCr 色彩矩陣現為 { $arg1 }。
+
+main-window-the-layout-resolution-is-now = 版面解析度現為 { $arg1 }。
+
 main-window-inserts-a-hard-space-at = 在字幕列編輯器游標處插入不換行空格（{ $arg1 }）
 
 main-window-insert-hard-space = 插入不換行空格

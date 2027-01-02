@@ -416,6 +416,12 @@ main-window-their-aspect-ratios-differ-set = アスペクト比が異なりま�
 
 main-window-this-is-usually-fine-if = 通常はこのままで問題ありません。まだ書式を設定しておらずこの動画でタイプセットする場合は、レイアウト解像度を動画に合わせてください。
 
+main-window-the-ycbcr-matrix-is-now = YCbCr マトリクスを { $arg1 } に設定しました。
+
+main-window-the-colours-were-converted = 色を変換し、YCbCr マトリクスを { $arg1 } に設定しました。
+
+main-window-the-layout-resolution-is-now = レイアウト解像度を { $arg1 } に設定しました。
+
 main-window-inserts-a-hard-space-at = 行エディターのカーソル位置にノーブレークスペース（{ $arg1 }）を挿入します
 
 main-window-insert-hard-space = ノーブレークスペースを挿入

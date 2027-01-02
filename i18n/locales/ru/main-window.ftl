@@ -420,6 +420,12 @@ main-window-their-aspect-ratios-differ-set = Их соотношения сто�
 
 main-window-this-is-usually-fine-if = Обычно это нормально. Если вы ещё не оформляли субтитры и планируете тайпсеттинг на этом видео, задайте разрешение раскладки по видео.
 
+main-window-the-ycbcr-matrix-is-now = Матрица YCbCr теперь { $arg1 }.
+
+main-window-the-colours-were-converted = Цвета преобразованы, матрица YCbCr теперь { $arg1 }.
+
+main-window-the-layout-resolution-is-now = Разрешение раскладки теперь { $arg1 }.
+
 main-window-inserts-a-hard-space-at = Вставляет неразрывный пробел ({ $arg1 }) в позиции курсора в редакторе строки
 
 main-window-insert-hard-space = Вставить неразрывный пробел

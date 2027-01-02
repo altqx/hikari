@@ -74,6 +74,12 @@ conversion-also-set-the-layout-resolution = 同時將版面解析度設為影片
 
 conversion-don-t-ask-again = 不再詢問
 
+conversion-more-options = 更多選項…
+
+conversion-the-subtitles-now-fit = 字幕現已符合影片（{ $arg1 } × { $arg2 }）。
+
+conversion-the-script-resolution-is-now = 指令碼解析度現為 { $arg1 } × { $arg2 }。
+
 conversion-text-keeps-its-proportions-positions = 文字保持原比例，座標配合新畫面調整。
 
 conversion-text-stretches-with-the-picture = 文字隨畫面比例延展。

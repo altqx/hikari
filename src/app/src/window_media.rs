@@ -101,6 +101,7 @@ pub(crate) fn main_window(cx: &App) -> Option<AnyWindowHandle> {
 }
 
 pub(crate) fn install(cx: &mut App) {
+    video_questions::install(cx);
     cx.observe_global::<ActiveShellWindow>(|cx| {
         video_wiring::publish_window_video(cx);
         audio_wiring::publish_window_audio(cx);

@@ -438,6 +438,12 @@ main-window-their-aspect-ratios-differ-set = Ich proporcje obrazu się różnią
 
 main-window-this-is-usually-fine-if = Zwykle nie stanowi to problemu. Jeśli napisy nie są jeszcze sformatowane i planujesz typesetting na tym wideo, dopasuj rozdzielczość układu do wideo.
 
+main-window-the-ycbcr-matrix-is-now = Macierz YCbCr to teraz { $arg1 }.
+
+main-window-the-colours-were-converted = Przekonwertowano kolory, a macierz YCbCr to teraz { $arg1 }.
+
+main-window-the-layout-resolution-is-now = Rozdzielczość układu to teraz { $arg1 }.
+
 main-window-inserts-a-hard-space-at = Wstawia twardą spację ({ $arg1 }) w miejscu kursora w edytorze linijki
 
 main-window-insert-hard-space = Wstaw twardą spację
