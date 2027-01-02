@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
-use gpui::{App, AppContext as _, BorrowAppContext as _, Global, Window};
+use gpui::{AnyWindowHandle, App, AppContext as _, BorrowAppContext as _, Global, Window};
 use hikari_ai_ui::AiReviewHub;
 use hikari_document::{DocumentId, Line, LoadError, ReloadTarget, StagedOpen, parse_subtitle_file};
 use hikari_hss_session::HssBinding;
@@ -13,11 +13,14 @@ use hikari_panel_tabs::DocumentTabBar;
 use hikari_settings::WindowId;
 use hikari_shell::{
     BarCommand, CommandError, CommandRegistry, InlineBarAction, InlineBarSeverity, InlineBarSpec,
-    PushButtonKind, ToastHandle, ToastLevel, WorkspaceChanged, WorkspaceHandle,
-    active_shell_window, command_dialog_host, command_window, file_name, has_unapplied_work,
-    inline_bar_order, register_inline_bar_source, with_i18n,
+    MessageBoxOutcome, MessageBoxSpec, MessageChoice, MessageChoiceRole, NoticeSeverity,
+    PickRequest, PushButtonKind, QuickPickItem, ToastHandle, ToastLevel, WorkspaceChanged,
+    WorkspaceHandle, active_shell_window, ask_question, command_window, file_name,
+    has_unapplied_work, inline_bar_order, pick_from, register_inline_bar_source, with_i18n,
 };
-use hikari_text_encoding::{encoding_label, reopen_encodings, suggested_encoding, utf8_from};
+use hikari_text_encoding::{
+    TextEncoding, encoding_label, reopen_encodings, suggested_encoding, utf8_from,
+};
 use hikari_workspace::OpenEntryPoint;
 use serde_json::{Value, json};
 
@@ -27,10 +30,7 @@ use crate::background_save::{
 };
 use crate::drive::{ask_drive, ask_drive_for};
 
-mod chooser;
-
 use crate::automation_plugins::formats::{document_format, import_candidates, import_file};
-use chooser::{Choice, ChoiceRow};
 
 const RELOAD: &str = "app.file_bars.reload";
 const KEEP_MINE: &str = "app.file_bars.keep_mine";
@@ -1248,64 +1248,74 @@ pub(crate) fn choose_encoding(window: &mut Window, cx: &mut App) {
     let Some((id, _)) = target(Some(window), cx) else {
         return;
     };
-    let Some(dialogs) = command_dialog_host(Some(window), cx) else {
-        return;
+    let suggested = cx.global::<FileBars>().encodings.get(&id);
+    let is_suggested = |encoding: &&TextEncoding| {
+        suggested.is_some_and(|name| encoding.name.eq_ignore_ascii_case(name))
     };
-    let suggested = cx.global::<FileBars>().encodings.get(&id).and_then(|name| {
-        reopen_encodings()
-            .iter()
-            .find(|e| e.name.eq_ignore_ascii_case(name))
-    });
-    let encodings: Vec<_> = suggested
-        .into_iter()
-        .chain(
-            reopen_encodings()
-                .iter()
-                .filter(|e| suggested.is_none_or(|s| s.name != e.name)),
-        )
-        .collect();
-    let detected = tr("documents-detected-8ec519ed", cx);
-    let rows = encodings
-        .iter()
-        .enumerate()
-        .map(|(i, e)| ChoiceRow {
-            text: e.label.to_owned(),
-            detail: if i == 0 && suggested.is_some() {
-                detected.clone()
-            } else {
-                String::new()
-            },
-        })
-        .collect();
-    let names: Vec<String> = encodings.iter().map(|e| e.name.to_owned()).collect();
-    let text = tr(
-        if is_dirty(id, cx) {
-            "documents-reopening-drops-the-changes-you"
+    let (mut encodings, others): (Vec<&TextEncoding>, Vec<_>) =
+        reopen_encodings().iter().partition(is_suggested);
+    let detected = encodings.first().map(|encoding| encoding.name);
+    encodings.extend(others);
+    let items = encodings.into_iter().map(|encoding| QuickPickItem {
+        description: if detected == Some(encoding.name) {
+            tr("documents-detected-8ec519ed", cx)
         } else {
-            "documents-the-file-then-saves-as"
+            String::new()
         },
-        cx,
-    );
-    let handle = window.window_handle();
-    chooser::choose(
-        dialogs,
-        Choice {
-            title_ftl: "documents-reopen-with-encoding",
-            text,
-            rows,
-            accept_ftl: "documents-reopen",
-        },
-        move |row, cx| {
-            let Some(name) = row.and_then(|row| names.get(row)) else {
-                return;
-            };
-            let args = json!({ "encoding": name });
-            let _ = handle.update(cx, |_, window, cx| {
-                let _ = CommandRegistry::dispatch_global(REOPEN_ENCODING, &args, Some(window), cx);
-            });
-        },
-        cx,
-    );
+        ..QuickPickItem::new(encoding.name, encoding.label)
+    });
+    let request = PickRequest {
+        asker: "reopenEncoding",
+        title: tr("documents-reopen-with-encoding", cx),
+        placeholder: tr("documents-the-file-then-saves-as", cx),
+        items: items.collect(),
+        selected: detected.map(str::to_owned),
+        window: command_window(Some(window), cx),
+    };
+    let over = window.window_handle();
+    let chosen = move |encoding: Option<String>, cx: &mut App| {
+        if let Some(encoding) = encoding {
+            reopen_unless_unsaved(id, encoding, over, cx);
+        }
+    };
+    pick_from(request, chosen, cx);
+}
+
+fn reopen_unless_unsaved(id: DocumentId, encoding: String, over: AnyWindowHandle, cx: &mut App) {
+    const REOPEN: &str = "reopen";
+    if !has_unsaved_work(id, cx) {
+        read_again(id, ReadAs::Encoding(encoding), cx);
+        return;
+    }
+    let choice = |id: &str, text: &str, role, is_default| {
+        MessageChoice::new(id, tr(text, cx), role, is_default)
+    };
+    let spec = MessageBoxSpec {
+        title: tr("documents-reopen-with-encoding", cx),
+        text: tr("documents-reopening-drops-the-changes-you", cx),
+        severity: NoticeSeverity::Warning,
+        choices: vec![
+            choice(
+                REOPEN,
+                "documents-reopen",
+                MessageChoiceRole::Destructive,
+                false,
+            ),
+            choice(
+                "cancel",
+                "documents-cancel",
+                MessageChoiceRole::Reject,
+                true,
+            ),
+        ],
+        ..MessageBoxSpec::default()
+    };
+    let answered = move |outcome: MessageBoxOutcome, cx: &mut App| {
+        if outcome.choice_id == REOPEN {
+            read_again(id, ReadAs::Encoding(encoding), cx);
+        }
+    };
+    ask_question(Some(over), spec, cx, answered);
 }
 
 pub fn install(cx: &mut App) {
@@ -1358,6 +1368,7 @@ mod tests {
     use hikari_settings::{MemoryStorage, ids};
     use hikari_shell::{
         I18nEntity, I18nHandle, TaskPoolGlobal, WorkspaceEntity, install_shell_globals,
+        question_layer, register_shell_window,
     };
     use hikari_subtitle::{Line, SharedLine};
 
@@ -1648,6 +1659,52 @@ mod tests {
             assert_eq!(open("one.hss"), (false, false));
             assert!(open("one.ass").0);
         });
+        let _ = fs::remove_dir_all(&folder);
+    }
+
+    #[gpui::test]
+    fn another_encoding_drops_unsaved_changes_only_after_an_answer(cx: &mut TestAppContext) {
+        let folder = std::env::temp_dir().join(format!("hk-reopen-as-{}", std::process::id()));
+        fs::create_dir_all(&folder).expect("folder");
+        let path = folder.join("one.ass");
+        let text = "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\nDialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,\u{b3}\n";
+        let latin: Vec<u8> = text.chars().map(|c| c as u8).collect();
+        fs::write(&path, latin).expect("writes");
+        let ws = open_workspace(cx);
+        let id = cx.update(|cx| {
+            let staged = load_subtitle_file_sync(&path, None, &load_options());
+            activate(staged.expect("opens"), cx).expect("tab")
+        });
+        ws.update(cx, |ws, cx| {
+            let session = ws.session_entity(id).expect("session");
+            session.update(cx, |session, cx| {
+                let revision = session.session().revision();
+                let edit = set_first_line("Edit", revision, b"mine");
+                session.run(edit, cx).expect("edits");
+            });
+        });
+        let (questions, over) = {
+            let cx = cx.add_empty_window();
+            cx.update(|window, cx| {
+                register_shell_window(window, cx);
+                let questions = question_layer(window, cx).expect("the window's questions");
+                (questions, window.window_handle())
+            })
+        };
+        let reopen = |cx: &mut TestAppContext| {
+            cx.update(|cx| reopen_unless_unsaved(id, "ISO-8859-2".to_owned(), over, cx));
+            cx.run_until_parked();
+        };
+        let answer = |choice: &str, cx: &mut TestAppContext| {
+            questions.update(cx, |questions, cx| assert!(questions.choose(choice, cx)));
+            cx.run_until_parked();
+        };
+        reopen(cx);
+        answer("cancel", cx);
+        assert_eq!(first_text(&ws, id, cx), "mine");
+        reopen(cx);
+        answer("reopen", cx);
+        assert_eq!(first_text(&ws, id, cx), "\u{142}");
         let _ = fs::remove_dir_all(&folder);
     }
 
