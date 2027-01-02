@@ -29,6 +29,7 @@ use hikari_matroska::mux::{
     MuxSource, MuxTrackPlan, OutputTokens, TrackType, TypedName,
 };
 use hikari_mkv_panel::chapters::chapter_rows;
+use hikari_mkv_panel::languages::language_box_with_recent;
 use hikari_settings::WindowId;
 use hikari_shell::controls::{ComboBox, FooterRole, ProgressBar, RadioButton, TextField};
 use hikari_shell::{
@@ -46,7 +47,6 @@ use super::fonts::{
 };
 use super::hashes::input_hash;
 use super::in_place_view::EditQuestion;
-use super::languages::language_box_with_recent;
 use super::picks::{Choices, FilePicks, KeptIn, NotRemembered, PickedVideo};
 use super::presets::{NotSaved, PresetList};
 use super::queue::{self, HeldJob, NewJob};
@@ -1956,7 +1956,7 @@ impl MuxWindow {
             cx,
             move |_, _, cx| {
                 if let Some((window, session)) = edit_target.clone() {
-                    crate::chapters_panel::editor::open(window, session, cx);
+                    hikari_mkv_panel::edit_chapters(window, session, cx);
                 }
             },
         );

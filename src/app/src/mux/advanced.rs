@@ -14,6 +14,7 @@ use hikari_matroska::mux::{
     LEGACY_FONT_TYPES_MIN_VERSION, MuxAttachmentPlan, MuxPlan, MuxTrackPlan,
     STOP_AFTER_VIDEO_MIN_VERSION, TrackFlags, TrackType,
 };
+use hikari_mkv_panel::languages::language_box_with_recent;
 use hikari_shell::controls::{
     Button, ComboBox, ScrollBar, Segment, SegmentedButtons, Tab, TabBar, TextField,
 };
@@ -22,7 +23,6 @@ use hikari_shell::{
     framed_dialog_size, program_direction, video_filters,
 };
 
-use super::languages::language_box_with_recent;
 use super::text;
 use super::window::{MuxWindow, dialogs};
 use crate::lifecycle::dialog_window::{

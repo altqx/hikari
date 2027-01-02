@@ -4554,6 +4554,7 @@ dependencies = [
  "hikari-hss-session",
  "hikari-i18n",
  "hikari-matroska",
+ "hikari-seams",
  "hikari-settings",
  "hikari-shell",
  "hikari-test-support",

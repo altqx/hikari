@@ -1,4 +1,3 @@
-pub(crate) mod editor;
 mod import;
 
 use std::collections::{BTreeSet, HashMap};
@@ -11,14 +10,15 @@ use hikari_mkv_panel::chapters::{
     Added, ChaptersNotChanged, add_chapter, can_hold_chapters, change_chapters, chapter_rows,
     chapter_source, chapters_in, names_language, same_source,
 };
-use hikari_mkv_panel::{ADD_CHAPTER_COMMAND, ChaptersPanelRegistration, chapters_not_changed};
+use hikari_mkv_panel::{
+    ADD_CHAPTER_COMMAND, ChapterVideo, ChaptersPanelRegistration, chapters_not_changed,
+};
 use hikari_panel_video::{ChapterMark, mark_chapters};
 use hikari_settings::WindowId;
 use hikari_shell::{
     CommandAvailability, CommandError, CommandRegistry, DocumentSessionChanged,
     DocumentSessionEntity, I18nHandle, LogSeverity, Need, PanelRegistrationStore,
     WindowDocumentChanged, WorkspaceHandle, command_window, log_notice, needs_met,
-    register_unapplied_work,
 };
 use serde_json::{Value, json};
 
@@ -28,7 +28,10 @@ use crate::window_media::{for_window, media_window, window_video_panel};
 pub(crate) fn install(cx: &mut App) {
     cx.update_global::<PanelRegistrationStore, _>(|panels, _| {
         panels.register(ChaptersPanelRegistration {
-            seek: Arc::new(seek),
+            video: ChapterVideo {
+                seek: Arc::new(seek),
+                shown_ms: Arc::new(shown_ms),
+            },
         });
     });
     cx.update_global::<CommandRegistry, _>(|registry, _| {
@@ -40,7 +43,6 @@ pub(crate) fn install(cx: &mut App) {
         registry.set_availability(ADD_CHAPTER_COMMAND, can_add);
     });
     import::install(cx);
-    register_unapplied_work(editor::EditedChapters, cx);
     let Some(workspace) = cx.try_global::<WorkspaceHandle>().map(|w| w.0.clone()) else {
         return;
     };
@@ -66,6 +68,13 @@ fn seek(window: WindowId, ms: i64, cx: &mut App) {
             video.update(cx, |video, cx| video.seek_to_ms(ms, cx));
         }
     });
+}
+
+fn shown_ms(window: WindowId, cx: &mut App) -> Option<i64> {
+    let shown = for_window(window, cx, |cx| {
+        needs_met(&[Need::Video], cx).then(|| i64::from(position_ms(cx)))
+    });
+    shown.flatten()
 }
 
 fn session_in(window: WindowId, cx: &App) -> Option<Entity<DocumentSessionEntity>> {

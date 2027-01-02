@@ -8,7 +8,11 @@ use hikari_matroska::mux::languages::{LANGUAGES, canonical_language_tag, find_la
 use hikari_shell::I18nHandle;
 use hikari_shell::controls::{ChoiceDetail, ChoiceSearch, EditableComboBox};
 
-use crate::lifecycle::dialog_window::tr;
+fn tr(cx: &App, id: &str) -> SharedString {
+    let i18n = cx.try_global::<I18nHandle>();
+    let text = i18n.map(|i18n| i18n.0.read(cx).get(id).into_owned());
+    text.unwrap_or_default().into()
+}
 
 const MAX_RECENT: usize = 8;
 
@@ -203,7 +207,8 @@ fn set_language(field: &Entity<InputState>, tag: &str, window: &mut Window, cx: 
     });
 }
 
-pub(crate) fn language_box_with_recent(
+/// A field for a language tag with a searchable list, where `project_recent` comes first.
+pub fn language_box_with_recent(
     id: impl Into<ElementId>,
     field: &Entity<InputState>,
     project_recent: &[String],
@@ -233,20 +238,10 @@ pub(crate) fn language_box_with_recent(
         })
 }
 
-pub(crate) fn language_box(
+pub fn language_box(
     id: impl Into<ElementId>,
     field: &Entity<InputState>,
     cx: &App,
 ) -> EditableComboBox {
     language_box_with_recent(id, field, &[], cx)
-}
-
-#[cfg(test)]
-pub(crate) fn pick_language(
-    field: &Entity<InputState>,
-    picked: usize,
-    window: &mut Window,
-    cx: &mut App,
-) {
-    set_language(field, COMMON_LANGUAGES[picked].0, window, cx);
 }

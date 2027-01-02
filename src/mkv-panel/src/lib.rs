@@ -1,13 +1,21 @@
 #![forbid(unsafe_code)]
 
-pub mod chapter_draft;
+mod chapter_commands;
+mod chapter_fields;
+mod chapter_tree;
 pub mod chapters;
-pub mod chapters_view;
+mod chapters_view;
+pub mod frames;
+pub mod languages;
 pub mod queue_view;
 
+pub use chapter_commands::{
+    add_edition, edit_chapters, renumber_names, shift_times, snap_to_frames, takes_an_edition,
+};
 pub use chapters_view::{
-    ADD_CHAPTER_COMMAND, ChaptersPanelRegistration, ChaptersPanelView, EDIT_CHAPTERS_COMMAND,
-    PANEL_CHAPTERS, SeekVideo, chapter_time, chapters_not_changed,
+    ADD_CHAPTER_COMMAND, ChapterVideo, ChaptersPanelRegistration, ChaptersPanelView,
+    EDIT_CHAPTERS_COMMAND, PANEL_CHAPTERS, SeekVideo, ShownVideoTime, chapter_time,
+    chapters_not_changed,
 };
 pub use queue_view::{
     BatchNews, MUX_ALL_COMMAND, MUX_CHANGED_COMMAND, MuxQueueAction, MuxQueueHandle,

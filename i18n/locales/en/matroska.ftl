@@ -50,7 +50,6 @@ matroska-mux-retry = Retry
 matroska-mux-edit = Edit
 matroska-mux-show-log = Show log
 matroska-mux-chapters-empty = This file has no chapters
-matroska-mux-add-chapter-here = Add chapter here
 matroska-mux-edit-chapters = Edit chapters…
 matroska-mux-tab-output = Output
 matroska-mux-tab-attachments = Attachments
@@ -130,9 +129,24 @@ matroska-mux-chapter-number = Chapter { $arg1 }
 matroska-add-chapter = Add chapter
 matroska-go-to-chapter = Go to chapter
 matroska-rename-chapter = Rename chapter
+matroska-rename-edition = Rename edition
+matroska-edit-chapter-start = Edit start time
+matroska-edit-chapter-end = Edit end time
+matroska-edit-chapter-names = Edit chapter names
+matroska-chapter-start-to-video = Set start to video time
 matroska-hide-chapter = Hide chapter
 matroska-show-chapter = Show chapter
+matroska-change-chapter-settings = Change chapter settings
+matroska-change-edition-settings = Change edition settings
 matroska-delete-chapter = Delete chapter
+matroska-delete-edition = Delete edition
+matroska-deleted-chapter = Deleted the chapter “{ $name }”
+matroska-deleted-edition = Deleted the edition “{ $name }”
+matroska-deleted-with-chapters =
+    { $count ->
+        [one] The chapter in it was deleted too.
+       *[other] The { $count } chapters in it were deleted too.
+    }
 matroska-chapter-name = Chapter name
 matroska-chapter-starts-here-already = A chapter already starts at this frame.
 matroska-chapters-not-changed = Couldn’t change the chapters
@@ -174,11 +188,9 @@ matroska-chapters-source-lines =
         [one] Its { $count } source line is still in the file.
        *[other] Their { $count } source lines are still in the file.
     }
-matroska-chapters-in-another-edition = Chapters are stored in another edition. Open Edit chapters to view them.
+matroska-chapters-in-another-edition = The new chapters are in another edition.
 matroska-chapters-replace = Replace
 matroska-delete-lines = Delete lines
-matroska-edit-chapters-title = Edit chapters
-matroska-edit-chapters-title-of = Edit chapters · { $name }
 matroska-edition-number = Edition { $arg1 }
 matroska-edition-default = Default
 matroska-edition-ordered = Ordered
@@ -188,33 +200,25 @@ matroska-chapter-enabled = Enabled
 matroska-add-edition = Add edition
 matroska-nest-chapter = Nest
 matroska-move-chapter-out = Move out
-matroska-delete = Delete
+matroska-move-chapter = Move chapter
+matroska-move-chapter-up = Move up
+matroska-move-chapter-down = Move down
+matroska-move-chapter-to-edition = Move to edition
 matroska-add-language = Add language
 matroska-remove-language = Remove
 matroska-chapters-renumber = Renumber names…
+matroska-renumber-chapters = Renumber names
 matroska-chapters-shift = Shift times…
+matroska-shift-chapters = Shift times
 matroska-chapters-snap = Snap to frames
-matroska-chapters-shift-by = Shift by
 matroska-chapters-shift-help = Shifts chapters across every edition. Use a negative value to shift earlier.
 matroska-chapters-shift-too-far = Some chapters would clamp to 0:00 and overlap.
 matroska-chapters-renumber-help = Renames chapters in the selected edition. Use { "{n}" } for the chapter number.
-matroska-chapters-apply = Apply
-matroska-chapters-save = Save
-matroska-chapters-discard = Discard
-matroska-chapters-save-changes = Save chapter changes?
-matroska-chapters-delete-edition =
-    { $count ->
-        [one] Delete this edition with its { $count } chapter?
-       *[other] Delete this edition with its { $count } chapters?
-    }
-matroska-show-chapter-fault = Show
 matroska-chapter-time-not-read = Use the format 0:01:30.090.
 matroska-chapter-language-not-read = Each name needs a language tag, such as en or pt-BR.
 matroska-chapter-ends-before-start = Each chapter must end after it starts.
 matroska-chapter-needs-end = Each chapter in an ordered edition needs an end time.
 matroska-chapter-two-names = Two names have the same language.
-matroska-chapters-file-closed = This file is closed, so its chapters can’t be saved.
-matroska-chapters-changed-since = The file’s chapters changed on disk. Overwrite them with your changes?
 
 matroska-mux-preset = Preset
 matroska-mux-preset-this-project = This project
