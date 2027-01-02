@@ -14,6 +14,8 @@ conversion-new-fps = புதிய FPS
 
 conversion-every-start-and-end-time = ஒவ்வொரு தொடக்க, இறுதி நேரமும் × { $arg1 }
 
+conversion-example-line = வரி { $row }: { $before } → { $after }
+
 conversion-change-fps = FPS-ஐ மாற்று
 
 conversion-keep-as-is = அப்படியே வை

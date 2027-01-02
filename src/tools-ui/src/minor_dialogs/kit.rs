@@ -8,6 +8,7 @@ use gpui::{
     ScrollHandle, SharedString, Styled as _, Window, div, px,
 };
 use gpui_component::input::InputState;
+use hikari_document::{CommandRefusal, DocumentSession};
 use hikari_settings::WindowId;
 use hikari_shell::controls::{
     Button, CheckBox, ComboBox, EditableComboBox, FieldError, ScrollBar, Segment, SegmentedButtons,
@@ -15,8 +16,9 @@ use hikari_shell::controls::{
 };
 pub(crate) use hikari_shell::tr;
 use hikari_shell::{
-    AdmitClose, DialogContent, DialogWindowHandle, DialogWindowSpec, LocaleDirectionExt as _,
-    Modality, active_theme, colour_to_rgba, open_dialog_window, program_direction, shell_window_of,
+    AdmitClose, DialogContent, DialogWindowHandle, DialogWindowSpec, DocumentSessionEntity,
+    LocaleDirectionExt as _, LogSeverity, Modality, active_theme, colour_to_rgba, log_notice,
+    open_dialog_window, program_direction, shell_window_of,
 };
 use hikari_theme::{Colour, Roles, TypeRole, UiFont, UiFontStyled as _};
 
@@ -26,6 +28,51 @@ pub(crate) const DEMI_BOLD: FontWeight = FontWeight::SEMIBOLD;
 
 pub(crate) fn tr_args(cx: &App, id: &str, args: &[(&str, hikari_i18n::FluentValue<'_>)]) -> String {
     hikari_shell::tr_args(cx, id, args)
+}
+
+pub(crate) const NOTHING_CHANGED: &str = "grid-nothing-was-changed";
+
+pub(crate) fn say_refused(title: &str, reason: &str, cx: &mut App) {
+    let (title, reason) = (tr(cx, title), tr(cx, reason));
+    log_notice(cx, LogSeverity::Error, title, reason);
+}
+
+/// Whether the edit went through; says why when it didn't.
+pub(crate) fn accepted(
+    done: Result<(), CommandRefusal>,
+    title: &str,
+    session: &Entity<DocumentSessionEntity>,
+    cx: &mut App,
+) -> bool {
+    let Err(refusal) = done else {
+        return true;
+    };
+    let document_named_the_lines = refusal == CommandRefusal::LockedLines;
+    if !document_named_the_lines {
+        let reason = crate::refused_edit_key(session.read(cx).session());
+        say_refused(title, reason.unwrap_or(NOTHING_CHANGED), cx);
+    }
+    false
+}
+
+/// Runs `edit`; says why when it is refused, or `unchanged` when it has nothing to do.
+pub(crate) fn run_edit(
+    title: &str,
+    unchanged: &str,
+    session: &Entity<DocumentSessionEntity>,
+    cx: &mut App,
+    edit: impl FnOnce(&mut DocumentSession) -> Result<(), CommandRefusal>,
+) -> bool {
+    let before = session.read(cx).session().revision();
+    let done = session.update(cx, |session, cx| session.update_session(cx, edit));
+    if !accepted(done, title, session, cx) {
+        return false;
+    }
+    let changed = session.read(cx).session().revision() != before;
+    if !changed {
+        say_refused(title, unchanged, cx);
+    }
+    changed
 }
 
 #[derive(Clone, Copy)]

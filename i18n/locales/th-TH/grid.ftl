@@ -44,6 +44,10 @@ grid-copy-columns = คัดลอกคอลัมน์
 
 grid-paste-columns = วางคอลัมน์
 
+grid-select-a-line-first = เลือกอย่างน้อยหนึ่งบรรทัดก่อน
+
+grid-the-clipboard-has-no-text = ไม่มีข้อความให้วางในคลิปบอร์ด
+
 grid-delete-text = ลบข้อความ
 
 grid-before = ก่อน
@@ -228,9 +232,11 @@ grid-line-details = รายละเอียดบรรทัด
 
 grid-speaker-ask = ผู้พูดบท…
 
-grid-set-speaker = ตั้งค่าผู้พูดบท
+grid-line-speaker = ผู้ที่พูดบรรทัดที่เลือก
 
-grid-line-speaker = ผู้ที่พูดบรรทัดที่เลือก ปล่อยว่างไว้เพื่อใช้ค่าผู้พูด
+grid-new-speaker = ผู้พูดบทใหม่…
+
+grid-uses-the-actor = ใช้ค่าผู้พูด
 
 # A subtitle that is shown even with subtitles turned off
 grid-forced = บังคับแสดง
@@ -388,6 +394,8 @@ grid-seconds = วินาที
 grid-unit = หน่วย
 
 grid-frames-need-a-video = ต้องเปิดวิดีโอก่อน
+
+grid-no-line-is-longer-than-a-piece = ไม่มีบรรทัดที่เลือกที่ยาวกว่าหนึ่งช่วง
 
 grid-save-audio-of-selected-lines = บันทึกเสียงของบรรทัดที่เลือก…
 

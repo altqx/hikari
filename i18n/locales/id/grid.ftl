@@ -44,6 +44,10 @@ grid-copy-columns = Salin kolom
 
 grid-paste-columns = Tempel kolom
 
+grid-select-a-line-first = Pilih satu baris atau lebih terlebih dulu
+
+grid-the-clipboard-has-no-text = Papan klip tidak berisi teks untuk ditempel
+
 grid-delete-text = Hapus teks
 
 grid-before = Sebelum
@@ -200,9 +204,11 @@ grid-line-details = Detail baris
 
 grid-speaker-ask = Pembicara…
 
-grid-set-speaker = Atur pembicara
+grid-line-speaker = Siapa yang mengucapkan baris terpilih
 
-grid-line-speaker = Siapa yang mengucapkan baris terpilih. Kosongkan untuk memakai pemeran.
+grid-new-speaker = Pembicara baru…
+
+grid-uses-the-actor = Memakai pemeran
 
 # A subtitle that is shown even with subtitles turned off
 grid-forced = Wajib tampil
@@ -340,6 +346,8 @@ grid-seconds = Detik
 grid-unit = Satuan
 
 grid-frames-need-a-video = Memerlukan video yang terbuka.
+
+grid-no-line-is-longer-than-a-piece = Tidak ada baris terpilih yang lebih panjang dari satu potongan.
 
 grid-save-audio-of-selected-lines = Simpan audio baris terpilih…
 

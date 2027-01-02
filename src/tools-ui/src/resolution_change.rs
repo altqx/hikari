@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use gpui::{App, Entity};
+use hikari_document::CommandRefusal;
 use hikari_i18n::{FluentArgs, FluentValue};
 use hikari_shell::{
     DocumentSessionEntity, LogNoticeRequest, LogSeverity, MediaSessionHandle,
@@ -20,7 +21,7 @@ pub fn change_resolution_with_notices(
     resample: bool,
     options: ResampleOptions<'static>,
     cx: &mut App,
-) -> bool {
+) -> Result<(), CommandRefusal> {
     let measure = cx
         .try_global::<ServiceRegistryGlobal>()
         .map(|services| Arc::clone(services.0.text_measure()))
@@ -58,7 +59,7 @@ pub fn change_resolution_with_notices(
                 unscaled: Some(&mut note_unscaled),
                 unadjusted: Some(&mut note_unadjusted),
             };
-            change_resolution(session, from, to, resample, options).is_ok()
+            change_resolution(session, from, to, resample, options)
         })
     });
     warn_about(

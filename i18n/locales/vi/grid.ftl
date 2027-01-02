@@ -44,6 +44,10 @@ grid-copy-columns = Sao chép cột
 
 grid-paste-columns = Dán cột
 
+grid-select-a-line-first = Hãy chọn một hoặc nhiều dòng trước
+
+grid-the-clipboard-has-no-text = Bảng tạm không có văn bản để dán
+
 grid-delete-text = Xoá văn bản
 
 grid-before = Phía trước
@@ -196,9 +200,11 @@ grid-line-details = Chi tiết dòng
 
 grid-speaker-ask = Người nói…
 
-grid-set-speaker = Đặt người nói
+grid-line-speaker = Người nói của các dòng đã chọn
 
-grid-line-speaker = Người nói của các dòng đã chọn. Để trống để dùng trường nhân vật.
+grid-new-speaker = Người nói mới…
+
+grid-uses-the-actor = Dùng trường nhân vật
 
 grid-forced = Bắt buộc hiện
 
@@ -327,6 +333,8 @@ grid-seconds = Giây
 grid-unit = Đơn vị
 
 grid-frames-need-a-video = Cần mở một video.
+
+grid-no-line-is-longer-than-a-piece = Không có dòng đã chọn nào dài hơn một đoạn.
 
 grid-save-audio-of-selected-lines = Lưu âm thanh của các dòng đã chọn…
 

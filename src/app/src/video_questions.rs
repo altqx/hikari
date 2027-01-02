@@ -210,7 +210,9 @@ fn fit_to_video(document: DocumentId, sizes: Sizes, answer: &Answer, cx: &mut Ap
         ..ResampleOptions::default()
     };
     let resample = answer.choice != ResolutionChoice::SizeOnly;
-    if !change_resolution_with_notices(&session, sizes.subtitles, video, resample, options, cx) {
+    let done =
+        change_resolution_with_notices(&session, sizes.subtitles, video, resample, options, cx);
+    if done.is_err() {
         eprintln!("subtitles not fitted to the video");
     }
 }

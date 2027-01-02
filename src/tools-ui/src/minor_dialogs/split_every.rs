@@ -89,13 +89,13 @@ impl SplitEveryDialog {
         if let Some((_, session)) = active_session(self.shell, cx) {
             let shown = shown_lines(cx);
             let visible = |id: LineId| shown.as_ref().is_none_or(|lines| lines.contains(&id));
-            session
-                .update(cx, |s, cx| {
-                    s.update_session(cx, |session| {
-                        split_every(session, &timebase, count as i32, unit, Some(&visible))
-                    })
-                })
-                .ok();
+            let too_short = "grid-no-line-is-longer-than-a-piece";
+            let split = kit::run_edit("grid-split-every", too_short, &session, cx, |session| {
+                split_every(session, &timebase, count as i32, unit, Some(&visible))
+            });
+            if !split {
+                return;
+            }
         }
         kit::finish(DIALOG_ID, self.shell, true, cx);
     }

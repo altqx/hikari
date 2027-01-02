@@ -14,6 +14,8 @@ conversion-new-fps = New FPS
 
 conversion-every-start-and-end-time = Every start and end time × { $arg1 }
 
+conversion-example-line = Line { $row }: { $before } → { $after }
+
 conversion-change-fps = Change FPS
 
 conversion-keep-as-is = Keep as is

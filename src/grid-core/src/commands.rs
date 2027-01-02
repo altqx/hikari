@@ -1024,6 +1024,11 @@ pub fn set_fps_from_video(
     })
 }
 
+/// Where a time in milliseconds lands when the subtitles go from `old_fps` to `new_fps`.
+pub fn time_at_new_fps(ms: i64, old_fps: f64, new_fps: f64) -> i64 {
+    i64::from((ms as f64 * (old_fps / new_fps)) as i32)
+}
+
 pub fn set_new_fps(
     session: &mut DocumentSession,
     old_fps: f64,
@@ -1032,8 +1037,7 @@ pub fn set_new_fps(
     if !old_fps.is_finite() || !new_fps.is_finite() || old_fps <= 0.0 || new_fps <= 0.0 {
         return Err(CommandRefusal::Invalid);
     }
-    let ratio = old_fps / new_fps;
     retime_all(session, b"Setting custom FPS", move |t| {
-        i64::from((t as f64 * ratio) as i32)
+        time_at_new_fps(t, old_fps, new_fps)
     })
 }

@@ -44,6 +44,10 @@ grid-copy-columns = 复制列
 
 grid-paste-columns = 粘贴列
 
+grid-select-a-line-first = 请先选择至少一行
+
+grid-the-clipboard-has-no-text = 剪贴板中没有可粘贴的文本
+
 grid-delete-text = 删除文本
 
 grid-before = 之前
@@ -200,9 +204,11 @@ grid-line-details = 行详情
 
 grid-speaker-ask = 发言人…
 
-grid-set-speaker = 设置发言人
+grid-line-speaker = 所选字幕行的发言人
 
-grid-line-speaker = 所选字幕行的发言人。留空则使用说话人字段。
+grid-new-speaker = 新建发言人…
+
+grid-uses-the-actor = 使用说话人字段
 
 # A subtitle that is shown even with subtitles turned off
 grid-forced = 强制字幕
@@ -340,6 +346,8 @@ grid-seconds = 秒
 grid-unit = 单位
 
 grid-frames-need-a-video = 需要先打开视频。
+
+grid-no-line-is-longer-than-a-piece = 所选字幕行均不长于一个分段。
 
 grid-save-audio-of-selected-lines = 导出已选行音频…
 

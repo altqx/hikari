@@ -14,6 +14,8 @@ conversion-new-fps = FPS baru
 
 conversion-every-start-and-end-time = Setiap waktu mulai dan selesai × { $arg1 }
 
+conversion-example-line = Baris { $row }: { $before } → { $after }
+
 conversion-change-fps = Ubah FPS
 
 conversion-keep-as-is = Biarkan apa adanya

@@ -44,6 +44,10 @@ grid-copy-columns = 列をコピー
 
 grid-paste-columns = 列を貼り付け
 
+grid-select-a-line-first = 先に 1 行以上を選択してください
+
+grid-the-clipboard-has-no-text = クリップボードに貼り付けるテキストがありません
+
 grid-delete-text = テキストを削除
 
 grid-before = 前に挿入
@@ -200,9 +204,11 @@ grid-line-details = 行の詳細
 
 grid-speaker-ask = 話者…
 
-grid-set-speaker = 話者を設定
+grid-line-speaker = 選択した行の話者
 
-grid-line-speaker = 選択した行の話者名。空のままにするとアクターを使用します。
+grid-new-speaker = 新しい話者…
+
+grid-uses-the-actor = アクターを使用
 
 # A subtitle that is shown even with subtitles turned off
 grid-forced = 強制字幕
@@ -340,6 +346,8 @@ grid-seconds = 秒
 grid-unit = 単位
 
 grid-frames-need-a-video = 動画を開いている必要があります。
+
+grid-no-line-is-longer-than-a-piece = 1 区間より長い選択行はありません。
 
 grid-save-audio-of-selected-lines = 選択行の音声を保存…
 

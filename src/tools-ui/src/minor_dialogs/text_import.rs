@@ -12,7 +12,10 @@ use gpui_component::input::{InputEvent, InputState};
 use hikari_ass::{
     MAX_TEXT_IMPORT_SIZE, TextImportLine, TextImportOptions, TextImportProblem, import_text,
 };
-use hikari_document::{SubtitleDocument, SubtitleFormat, add_text_lines, text_import_file};
+use hikari_document::{
+    CommandRefusal, DocumentSession, SubtitleDocument, SubtitleFormat, add_text_lines,
+    text_import_file,
+};
 use hikari_i18n::FluentValue;
 use hikari_settings::{WindowId, ids};
 use hikari_shell::{
@@ -180,14 +183,22 @@ pub(super) fn add_into_open_file(
     shell: WindowId,
     cx: &mut App,
 ) -> bool {
-    let Some((_, entity)) = active_session(shell, cx) else {
+    edit_open_file("documents-import-text", shell, cx, |session| {
+        add_text_lines(session, lines, style.as_bytes())
+    })
+}
+
+pub(super) fn edit_open_file(
+    title: &str,
+    shell: WindowId,
+    cx: &mut App,
+    edit: impl FnOnce(&mut DocumentSession) -> Result<(), CommandRefusal>,
+) -> bool {
+    let Some((_, session)) = active_session(shell, cx) else {
+        kit::say_refused(title, "main-window-open-a-file-first", cx);
         return false;
     };
-    entity.update(cx, |s, cx| {
-        s.update_session(cx, |session| {
-            add_text_lines(session, lines, style.as_bytes()).is_ok()
-        })
-    })
+    kit::run_edit(title, kit::NOTHING_CHANGED, &session, cx, edit)
 }
 
 pub(super) fn open_as_new_file(document: SubtitleDocument, shell: WindowId, cx: &mut App) {
@@ -419,10 +430,7 @@ impl DialogContent for TextImportDialog {
                 tr(cx, "documents-choose-another-file"),
                 false,
                 true,
-                move |_, _, cx| {
-                    kit::finish(DIALOG_ID, shell, false, cx);
-                    pick_and_open(shell, cx);
-                },
+                move |_, _, cx| pick_and_open(shell, cx),
             )
             .into_any_element(),
         ]

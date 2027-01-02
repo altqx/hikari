@@ -4,6 +4,8 @@
 
 **File › Open** on a `.txt` is unchanged: it opens the file as plain text lines and saves it back as it was.
 
+**Choose another file…** keeps the window as it is until a file is chosen. An import the open file refuses says why and keeps the window open.
+
 ## Options
 
 Each line of the file becomes one Line, starting and ending at 0:00:00.00.
