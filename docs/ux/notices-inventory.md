@@ -58,6 +58,12 @@ its result in a toast titled "Import legacy hotkeys": info with how many binding
 skipped (the skipped ones, with their keys, under Details), an error when the file cannot be read. The AUR
 notice (UpdateAurNotice.qml) is gone: an AUR install's release opens the update window (PU7-aur-command).
 
+The document stays in reach ([ADR 0042](../adr/0042-the-document-stays-in-reach.md)): Source control's
+“Drivers are set up” box is a notice, a warning when something was left undone. Undoing a commit that isn't
+pushed and merging a branch no longer ask; their notice offers Undo. Moving a file to the trash from the
+Explorer no longer asks; a folder still does. Deleting an Agent thread keeps its question, because a deleted
+thread can't be put back exactly.
+
 ## B. Messages that pop the Log window up (49 call-site groups)
 
 Each is a toast with the severity below, titled with the command, and a Log entry; the text is unchanged. ★

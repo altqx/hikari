@@ -19,6 +19,7 @@ use crate::guards::{RunningWrite, StopsAtQuit, locked};
 use crate::porcelain::{decode_text_bytes, parse_porcelain_v2_z};
 use crate::progress::{GitProgress, without_progress};
 use crate::runner::{GitCommandOutput, RunOptions, run_git_command};
+use crate::side_bar::ChangeGroups;
 use crate::stash::StagedAgain;
 use crate::types::{
     FileStatusKind, GitLimits, GitVersion, IndexStages, RefName, RemoteInfo, RepoLocation,
@@ -85,6 +86,20 @@ impl Default for GitEngine {
     fn default() -> Self {
         Self::new()
     }
+}
+
+/// The branch and commit HEAD is at; no branch while detached, no commit before the first one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HeadPlace {
+    pub branch: Option<String>,
+    pub commit: Option<String>,
+}
+
+/// Whether going back to a commit also changes the files, or only where the branch is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FilesGoBack {
+    Yes,
+    No,
 }
 
 impl GitEngine {
@@ -826,6 +841,46 @@ impl GitEngine {
                 "The commit before this one isn't here, so this one can't be undone.",
             ))
         }
+    }
+
+    pub fn head_place(&self, repo: &Path) -> Result<HeadPlace, VcsFailure> {
+        let read = |args: &[&str]| -> Result<Option<String>, VcsFailure> {
+            let out = self.run_untrusted(repo, &svec(args), self.limits.list_bytes, b"")?;
+            let text = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+            Ok((out.started && out.exit_code == 0).then_some(text))
+        };
+        Ok(HeadPlace {
+            branch: read(&["symbolic-ref", "-q", "HEAD"])?,
+            commit: read(&["rev-parse", "-q", "--verify", "HEAD^{commit}"])?,
+        })
+    }
+
+    /// Puts the branch back on `commit`, if HEAD is still at `now`. Fails rather than lose
+    /// uncommitted work.
+    pub fn go_back(
+        &self,
+        repo: &Path,
+        now: &HeadPlace,
+        commit: &str,
+        files: FilesGoBack,
+    ) -> Result<(), VcsFailure> {
+        if self.head_place(repo)? != *now {
+            return Err(VcsFailure::new(
+                VcsProblem::ChangedMeanwhile,
+                "The branch moved since then.",
+            ));
+        }
+        if files == FilesGoBack::Yes && !ChangeGroups::new(&self.status(repo)?).staged.is_empty() {
+            return Err(VcsFailure::new(
+                VcsProblem::ChangedMeanwhile,
+                "Changes were staged since then.",
+            ));
+        }
+        let how = match files {
+            FilesGoBack::Yes => "--keep",
+            FilesGoBack::No => "--soft",
+        };
+        self.write(repo, &svec(&["reset", how, commit]))
     }
 
     fn is_on_branch(&self, repo: &Path) -> Result<bool, VcsFailure> {
